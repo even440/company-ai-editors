@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { Icon, cx } from '../shell/ui';
 import { CellView, FieldInput, coverOf, useAssetUrl } from './cells';
-import { FT, filesOf, fld, firstChoice, firstOf, isAuto, isChoice, optColor, titleOf, today, val, visibleFields, type Content, type Field, type Rec, type UserMap, type View } from './model';
+import { FT, filesOf, fld, firstChoice, firstOf, imgsOf, isAuto, isChoice, optColor, titleOf, today, val, visibleFields, type Content, type Field, type FileVal, type Rec, type UserMap, type View } from './model';
 
 interface ViewProps { c: Content; view: View; recs: Rec[]; users: UserMap; ro: boolean; onOpen: (rid: string) => void; onAdd: (preset?: Record<string, unknown>) => void; onSet: (rid: string, fid: string, v: unknown) => void }
 
@@ -28,9 +28,9 @@ export function KanbanView({ c, view, recs, users, ro, onOpen, onAdd, onSet }: V
 /* ---------- 画廊 ---------- */
 export function GalleryView({ c, view, recs, users, ro, onOpen, onAdd }: ViewProps) {
   const t = firstOf(c, 'text'), s = firstChoice(c), url = useAssetUrl();
-  // 封面：记录的附件里第一张图片（哪个附件字段里的都行）；没有图片还是原来的色块
-  const attachFields = c.fields.filter((f) => f.type === 'attach');
-  const cover = (r: Rec) => { for (const f of attachFields) { const img = coverOf(filesOf(r.v[f.id])); if (img) return img; } return null; };
+  // 封面：记录的附件里第一张图片（哪个附件字段里的都行），附件里没有就用文本字段里贴的第一张；都没有还是原来的色块
+  const attachFields = c.fields.filter((f) => f.type === 'attach'), textFields = c.fields.filter((f) => f.type === 'text');
+  const cover = (r: Rec) => { for (const f of attachFields) { const img = coverOf(filesOf(r.v[f.id])); if (img) return img; } for (const f of textFields) { const img = imgsOf(f, r)[0]; if (img) return img; } return null; };
   const extra = visibleFields(c, view).filter((f) => f !== t && f.type !== 'attach' && f.type !== 'button' && f.type !== 'sign').slice(0, 3);
   return <div className="bs-gal">
     {recs.map((r) => { const img = cover(r); return <button type="button" key={r.id} className="bs-gcard" onClick={() => onOpen(r.id)}>
@@ -71,16 +71,19 @@ export function CalendarView({ c, view, recs, ro, onOpen, onAdd, onGroup }: View
 }
 
 /* ---------- 表单 ---------- */
-export function FormView({ c, view, users, ro, title, onSubmit }: { c: Content; view: View; users: UserMap; ro: boolean; title: string; onSubmit: (v: Record<string, unknown>) => void }) {
+export function FormView({ c, view, users, ro, title, onSubmit }: { c: Content; view: View; users: UserMap; ro: boolean; title: string; onSubmit: (v: Record<string, unknown>, imgs: Record<string, FileVal[]>) => void }) {
   const [vals, setVals] = useState<Record<string, unknown>>({});
+  /** 文本字段里贴的图片：按字段编号，提交时跟着这条新记录 */
+  const [imgs, setImgs] = useState<Record<string, FileVal[]>>({});
   // 系统自己填、自己算的字段（自动编号、创建时间、公式…）和按钮不让填
   const fields = visibleFields(c, view).filter((f) => !isAuto(f.type) && f.type !== 'button');
-  const submit = (e: React.FormEvent) => { e.preventDefault(); if (ro) return; onSubmit(vals); setVals({}); };
+  const submit = (e: React.FormEvent) => { e.preventDefault(); if (ro) return; onSubmit(vals, imgs); setVals({}); setImgs({}); };
   return <form className="bs-form" onSubmit={submit}>
     <h2>{title}</h2>
     <p className="muted">提交后会成为一条新记录；表单链接可以发给公司里的任何人。</p>
     {ro ? <div className="note warn">只读模式下不能提交。</div> : null}
-    {fields.map((f) => <div className="field" key={f.id}><label className="field-l" htmlFor={'bf-' + f.id}><Icon name={FT[f.type][0]} /> {f.name}</label><FieldInput id={'bf-' + f.id} f={f} v={vals[f.id]} users={users} disabled={ro} onChange={(v) => setVals((o) => ({ ...o, [f.id]: v }))} /></div>)}
+    {fields.map((f) => <div className="field" key={f.id}><label className="field-l" htmlFor={'bf-' + f.id}><Icon name={FT[f.type][0]} /> {f.name}</label><FieldInput id={'bf-' + f.id} f={f} v={vals[f.id]} users={users} disabled={ro} onChange={(v) => setVals((o) => ({ ...o, [f.id]: v }))}
+      imgs={f.type === 'text' ? { files: imgs[f.id] ?? [], add: (x) => setImgs((o) => ({ ...o, [f.id]: [...(o[f.id] ?? []), ...x] })), del: (id) => setImgs((o) => ({ ...o, [f.id]: (o[f.id] ?? []).filter((y) => y.id !== id) })) } : undefined} /></div>)}
     <div><button type="submit" className="btn primary" disabled={ro}>提交</button></div>
   </form>;
 }

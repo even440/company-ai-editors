@@ -1,7 +1,7 @@
 /** 格子的显示和编辑：表格、记录弹窗、表单都用这里的组件，保证同一种字段在哪里看起来都一样 */
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { ChatGroup, DirectoryUser } from '@cai/bridge';
+import type { ChatGroup, DirectoryUser, Session } from '@cai/bridge';
 import { useSession } from '../shell/session';
 import { Icon, Modal, cx, toast } from '../shell/ui';
 import { linkChoices, type Book } from './book';
@@ -124,6 +124,81 @@ export function AttachList({ v, onChange, disabled, id }: { v: unknown; onChange
   </div>;
 }
 
+/* ---------- 文本里贴的图片（存法见 model.ts 的 imgsOf） ---------- */
+/** 一个文本格子的图片和改它的办法：add 接在后面，del 按文件编号去掉 */
+export interface TextImgs { files: FileVal[]; add: (files: FileVal[]) => void; del: (id: string) => void }
+/**
+ * 剪贴板里要当图片贴的文件：截图、复制的图片、复制的图片文件。
+ * 同一次复制里带着字的（从 Excel、网页里复制格子，会附一张那块内容的截图）当文字贴，和文档里是一个规则（doc/paste.ts）
+ */
+export function pastedImages(dt: DataTransfer | null): File[] {
+  const files = Array.from(dt?.files ?? []).filter((x) => x.type.startsWith('image/'));
+  if (!dt || !files.length) return [];
+  const html = dt.getData('text/html'); if (!html) return files;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('style, script, title').forEach((el) => el.remove());
+  return /\S/.test(doc.body.textContent ?? '') ? [] : files;
+}
+/** 把图片一张一张传上去，返回传成了的；传不上去的提示一下，不挡别的 */
+export async function uploadImgs(s: Session, files: File[]): Promise<FileVal[]> {
+  const done: FileVal[] = [];
+  for (const file of files) {
+    try { const r = await s.client.upload(file); done.push({ id: r.id, name: r.name || file.name, size: r.size ?? file.size, mime: r.mime || file.type, url: r.url }); }
+    catch (e) { toast(BT.uploadFail + (e instanceof Error ? e.message : String(e))); }
+  }
+  return done;
+}
+/** 表格格子里文字后面的小图：最多三张，再多写个数；busy 是还在传的。给了 onOpen 才能点（点开看大图） */
+export function ImgChips({ files, busy, onOpen }: { files: FileVal[]; busy?: number; onOpen?: (i: number) => void }) {
+  const url = useAssetUrl();
+  const shown = files.slice(0, 3);
+  return <span className="bs-att bs-timgs">
+    {shown.map((x, i) => (onOpen ? <button type="button" key={x.id} className="bs-timg" title={x.name} aria-label={`${BT.open} ${x.name}`} onClick={(e) => { e.stopPropagation(); onOpen(i); }}><img src={url(x.id)} alt="" loading="lazy" /></button> : <img key={x.id} src={url(x.id)} alt="" loading="lazy" />))}
+    {files.length > shown.length ? <i>+{files.length - shown.length}</i> : null}
+    {busy ? <span className="spin" role="status" aria-label={BT.uploading(busy)} /> : null}
+  </span>;
+}
+/** 看大图：几张时能前后翻；下载；给了 onRemove 才有「移除」 */
+export function ImgView({ files, at, onAt, onRemove, onClose }: { files: FileVal[]; at: number; onAt: (i: number) => void; onRemove?: (id: string) => void; onClose: () => void }) {
+  const url = useAssetUrl(), x = files[at], n = files.length;
+  useEffect(() => {
+    if (n < 2) return;
+    const key = (e: KeyboardEvent) => { if (e.key === 'ArrowLeft') onAt((at + n - 1) % n); else if (e.key === 'ArrowRight') onAt((at + 1) % n); };
+    document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key);
+  }, [at, n, onAt]);
+  if (!x) return null;
+  return <Modal wide title={x.name || BT.image} onClose={onClose} footer={<>
+    {onRemove ? <button type="button" className="btn ghost" onClick={() => onRemove(x.id)}><Icon name="trash" />{BT.remove}</button> : null}
+    <span className="spacer" />{n > 1 ? <span className="muted">{at + 1} / {n}</span> : null}
+    <a className="btn" href={url(x.id, true)} download={x.name}><Icon name="download" />{BT.download}</a></>}>
+    <div className="bs-imgv">
+      {n > 1 ? <button type="button" className="btn ghost icon-only" onClick={() => onAt((at + n - 1) % n)} aria-label={BT.prevImg} title={BT.prevImg}><Icon name="left" /></button> : null}
+      <img src={url(x.id)} alt={x.name} />
+      {n > 1 ? <button type="button" className="btn ghost icon-only" onClick={() => onAt((at + 1) % n)} aria-label={BT.nextImg} title={BT.nextImg}><Icon name="chevron" /></button> : null}
+    </div>
+  </Modal>;
+}
+/** 记录弹窗、表单里的文本：输入框里能直接粘贴图片，旁边的按钮选图片文件（手机上没法粘贴截图）；贴上的排在下面，点开看大图 */
+function TextInput({ id, v, onChange, disabled, autoFocus, imgs }: { id?: string; v: unknown; onChange: (v: unknown) => void; disabled?: boolean; autoFocus?: boolean; imgs: TextImgs }) {
+  const s = useSession(), url = useAssetUrl(), pick = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(0), [view, setView] = useState<number | null>(null);
+  const send = async (files: File[]) => { if (!files.length) return; setBusy((k) => k + files.length); const done = await uploadImgs(s, files); setBusy((k) => k - files.length); if (done.length) imgs.add(done); };
+  return <div className="bs-txf">
+    <div className="row nowrap bs-affix">
+      <input id={id} className="input" type="text" value={v == null ? '' : String(v)} disabled={disabled} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)}
+        onPaste={(e) => { const files = pastedImages(e.clipboardData); if (files.length) { e.preventDefault(); void send(files); } }} />
+      {disabled ? null : <><input ref={pick} type="file" accept="image/*" multiple hidden onChange={(e) => { const files = Array.from(e.target.files ?? []); e.target.value = ''; void send(files); }} />
+        <button type="button" className="btn sm icon-only" onClick={() => pick.current?.click()} aria-label={BT.addImg} title={BT.addImg}><Icon name="image" /></button></>}
+    </div>
+    {imgs.files.length || busy ? <div className="bs-txf-imgs">
+      {imgs.files.map((x, i) => <span key={x.id} className="bs-txf-img"><button type="button" title={x.name} aria-label={`${BT.open} ${x.name}`} onClick={() => setView(i)}><img src={url(x.id)} alt="" loading="lazy" /></button>
+        {disabled ? null : <button type="button" className="bs-txf-x" onClick={() => imgs.del(x.id)} aria-label={`${BT.remove} ${x.name}`} title={BT.remove}><Icon name="x" /></button>}</span>)}
+      {busy ? <span className="bs-txf-img busy" role="status" aria-label={BT.uploading(busy)}><span className="spin" /></span> : null}
+    </div> : null}
+    {view != null ? <ImgView files={imgs.files} at={view} onAt={setView} onRemove={disabled ? undefined : (fid) => { imgs.del(fid); setView(null); }} onClose={() => setView(null)} /> : null}
+  </div>;
+}
+
 /** 多选的值：一组可以点选的标签 */
 export function MultiChips({ f, v, onChange, disabled }: { f: Field; v: unknown; onChange: (v: string[]) => void; disabled?: boolean }) {
   const cur = (Array.isArray(v) ? v : []).map(String);
@@ -132,7 +207,9 @@ export function MultiChips({ f, v, onChange, disabled }: { f: Field; v: unknown;
 }
 
 /** 弹窗和表单里的输入控件：撑满一行 */
-export function FieldInput({ f, v, users, onChange, disabled, id, autoFocus }: { f: Field; v: unknown; users: UserMap; onChange: (v: unknown) => void; disabled?: boolean; id?: string; autoFocus?: boolean }) {
+export function FieldInput({ f, v, users, onChange, disabled, id, autoFocus, imgs }: { f: Field; v: unknown; users: UserMap; onChange: (v: unknown) => void; disabled?: boolean; id?: string; autoFocus?: boolean;
+  /** 文本字段里贴的图片：给了才能贴、能看（记录弹窗、表单给；别的类型用不上） */
+  imgs?: TextImgs }) {
   // 系统自己填的字段：只显示，不能改
   if (isAuto(f.type)) return <div className="bs-auto" id={id} title={BT.autoHint}>{v == null || v === '' ? <span className="muted">—</span> : <CellView f={f} v={v} users={users} />}</div>;
   if (f.type === 'attach') return <AttachList id={id} v={v} onChange={onChange} disabled={disabled} />;
@@ -146,6 +223,7 @@ export function FieldInput({ f, v, users, onChange, disabled, id, autoFocus }: {
   if (isUserType(f.type)) return <select id={id} className="select" value={v == null ? '' : String(v)} disabled={disabled} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)}><option value="">—</option>{[...users.values()].map((u) => <option key={u.id} value={u.id}>{u.name}（{u.dept}）</option>)}</select>;
   if (f.type === 'multi') return <MultiChips f={f} v={v} onChange={onChange} disabled={disabled} />;
   if (f.type === 'check') return <label className="switch"><input id={id} type="checkbox" checked={!!v} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /><span className="switch-t" /><span className="switch-l">{v ? '已勾选' : '未勾选'}</span></label>;
+  if (f.type === 'text' && imgs) return <TextInput id={id} v={v} onChange={onChange} disabled={disabled} autoFocus={autoFocus} imgs={imgs} />;
   if (f.type === 'date') return <input id={id} className="input" type={f.time ? 'datetime-local' : 'date'} value={dateInput(f, v)} disabled={disabled} autoFocus={autoFocus} onChange={(e) => onChange(dateStore(f, e.target.value))} />;
   const numeric = isNumeric(f.type);
   const type = numeric ? 'number' : f.type === 'url' ? 'url' : f.type === 'phone' ? 'tel' : f.type === 'email' ? 'email' : 'text';

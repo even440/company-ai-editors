@@ -31,7 +31,7 @@
 | doc | Tiptap JSON `{ type: 'doc', content: [...] }`，节点集合见 `src/doc/schema.ts` | 各节点文字按段落拼 |
 | sheet | Univer 的 `IWorkbookData`（`univerAPI.getActiveWorkbook().save()` 的结果） | 每个工作表每行的格子值 |
 | slides | PPTist 的 `{ title, theme, slides, viewportSize, viewportRatio }` | 每页的文字元素 |
-| base | `{ tid, name, fields: Field[], records: { id, v: Record<fieldId, value>, ct, ut, cb, ub }[], views: View[], tables?: 第二张起的数据表[] }`；字段类型 29 种（文本、单选、多选、人员、群组、日期、附件、数字、复选框、链接、公式、查找引用、流程、按钮、自动编号、电话、邮箱、地理位置、条码、签字、进度、货币、评分、双向 / 单向关联、创建人、修改人、创建时间、修改时间），见 `src/base/README.md` | 每条记录的值按字段拼；几张表时每张前面一行【表名】 |
+| base | `{ tid, name, fields: Field[], records: { id, v: Record<fieldId, value>, ct, ut, cb, ub, imgs?: 文本字段里贴的图片 }[], views: View[], tables?: 第二张起的数据表[] }`；字段类型 29 种（文本、单选、多选、人员、群组、日期、附件、数字、复选框、链接、公式、查找引用、流程、按钮、自动编号、电话、邮箱、地理位置、条码、签字、进度、货币、评分、双向 / 单向关联、创建人、修改人、创建时间、修改时间），见 `src/base/README.md` | 每条记录的值按字段拼；几张表时每张前面一行【表名】 |
 | survey | `{ desc, qs: Question[], set: { anon, once, due } }`；答卷不在 content 里，走 `responses` 接口 | 题目和选项 |
 | mind | `{ root: 节点, layout, theme, mode: 'map' \| 'outline' }`，节点是 simple-mind-map 的 `{ data: { text, … }, children }` | 所有节点的文字 |
 | board | `{ elements, appState: { viewBackgroundColor, … }, files }`（Excalidraw 的序列化结果，appState 只留和内容有关的字段） | 文字元素 |

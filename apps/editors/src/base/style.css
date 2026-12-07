@@ -95,6 +95,26 @@
 .bs-atl-add { align-self: flex-start; }
 .bs-attpop { padding: 10px; }
 .bs-attpop .btn.icon-only { width: 28px; height: 28px; }
+/* 文本里贴的图片：格子里字后面跟小图（字放不下时省略，小图不让它挤掉）；正在改字时小图浮在输入框右边，只看不点 */
+.bs-tx { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.bs-tx-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bs-timgs { flex: none; }
+.bs-timg { padding: 0; border: 0; background: none; cursor: zoom-in; display: flex; border-radius: 4px; }
+.bs-timg:hover img, .bs-timg:focus-visible img { box-shadow: 0 0 0 2px var(--accent-btn); }
+.bs-cellimgs { position: absolute; right: 8px; top: 0; bottom: 0; z-index: 3; display: flex; align-items: center; pointer-events: none; }
+/* 记录弹窗、表单里的文本：输入框 + 选图片的按钮，贴上的图片排在下面 */
+.bs-txf { display: flex; flex-direction: column; gap: 8px; align-self: stretch; min-width: 0; }
+.bs-txf-imgs { display: flex; flex-wrap: wrap; gap: 8px; }
+.bs-txf-img { position: relative; width: 64px; height: 64px; border-radius: 8px; background: var(--chip-bg); display: grid; place-items: center; }
+.bs-txf-img > button:first-child { padding: 0; border: 0; background: none; width: 100%; height: 100%; cursor: zoom-in; border-radius: 8px; overflow: hidden; display: block; }
+.bs-txf-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.bs-txf-x { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); display: grid; place-items: center; cursor: pointer; }
+.bs-txf-x:hover { color: var(--crit); }
+.bs-txf-x .ic { width: 12px; height: 12px; }
+/* 看大图 */
+.bs-imgv { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 160px; }
+.bs-imgv img { max-width: 100%; max-height: calc(100vh - 220px); object-fit: contain; border-radius: 8px; min-width: 0; flex: 0 1 auto; }
+.bs-imgv .btn { flex: none; }
 .bs-auto { min-height: 36px; display: flex; align-items: center; align-self: stretch; padding: 0 10px; border: 1px dashed var(--line-2); border-radius: 8px; color: var(--ink-2); }
 .bs-affix { align-self: stretch; gap: 8px; }
 .bs-affix .input { flex: 1; }

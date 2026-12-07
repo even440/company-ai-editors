@@ -304,4 +304,34 @@ t('排序、汇总、一句话筛选认新类型', () => {
   assert.match(M.summarize(cc, cc.records, users, '表格'), /金额：合计 1,230/);
   assert.match(M.plainOf(cc, users), /^客户: A 金额: R\$200\.00 创建时间: \d{4}-\d\d-\d\d \d\d:\d\d\n/);
 });
+
+/* ---- 文本字段里贴的图片（记录的 imgs；字还是 v 里的字符串） ---- */
+const { merge3 } = await import(new URL('../packages/bridge/src/merge.ts', import.meta.url).href);
+t('文本里贴的图片：读、改、筛选、换类型、合并', () => {
+  const img = (id) => ({ id, name: id + '.png', size: 10, mime: 'image/png', url: '/f/' + id });
+  const raw = { fields: [{ id: 'a', name: '名称', type: 'text' }, { id: 'b', name: '备注', type: 'text' }, { id: 'n', name: '数量', type: 'number' }, { id: 'x', name: '附件', type: 'attach' }],
+    records: [{ id: 'r1', v: { a: '有图', b: '', x: [img('old')] }, imgs: { b: [img('p1'), { name: '没有编号的丢掉' }], n: [img('p9')], a: [] } }, { id: 'r2', v: { a: '没图', b: '' } }] };
+  const c = M.normalize(raw), [r1, r2] = c.records, fb = c.fields[1], fn = c.fields[2];
+  // 读进来：坏掉的项、空的键不留；没有图片的记录上没有 imgs
+  assert.deepEqual(Object.keys(r1.imgs), ['b', 'n']); assert.deepEqual(r1.imgs.b.map((x) => x.id), ['p1']); assert.equal('imgs' in r2, false);
+  // 只有文本字段有图片（别的类型上留着的不认）
+  assert.deepEqual(M.imgsOf(fb, r1).map((x) => x.id), ['p1']); assert.deepEqual(M.imgsOf(fn, r1), []); assert.deepEqual(M.imgsOf(fb, r2), []);
+  // 字还是纯文字：纯文本、显示的文字里没有图片的东西
+  assert.equal(M.textOf(fb, r1.v.b, users), ''); assert.equal(M.plainOf(c, users), '名称: 有图 附件: old.png\n名称: 没图');
+  // 只贴了图片的格子不算空
+  assert.deepEqual(M.applyFilters(c, c.records, [{ fid: 'b', op: 'nempty', val: '' }], users).map((r) => r.id), ['r1']);
+  assert.deepEqual(M.applyFilters(c, c.records, [{ fid: 'b', op: 'empty', val: '' }], users).map((r) => r.id), ['r2']);
+  // 改：接一张、去掉；去光了键和 imgs 都不留，原来的记录不动
+  const more = M.withImgs(r1, 'b', [...M.imgsOf(fb, r1), img('p2')]);
+  assert.deepEqual(more.imgs.b.map((x) => x.id), ['p1', 'p2']); assert.equal(r1.imgs.b.length, 1);
+  assert.equal('imgs' in M.withImgs(M.withImgs(r1, 'b', []), 'n', []), false);
+  // 换类型：换成附件的接到附件后面；换成别的清掉；还是文本的不动
+  const toAtt = M.moveImgs({ ...more, v: { ...more.v, b: M.coerce({ type: 'attach' }, more.v.b, users, fb) } }, fb, { type: 'attach' });
+  assert.deepEqual(toAtt.v.b.map((x) => x.id), ['p1', 'p2']); assert.equal(toAtt.imgs?.b, undefined);
+  assert.equal(M.moveImgs(more, fb, { type: 'select' }).imgs?.b, undefined); assert.equal(M.moveImgs(more, fb, { type: 'text' }), more);
+  // 两个人同时往同一个格子各贴一张：合并后两张都在（会话的三方合并按文件编号对齐）
+  const base = { records: [r1] }, mine = { records: [M.withImgs(r1, 'b', [img('p1'), img('mine')])] }, theirs = { records: [{ ...M.withImgs(r1, 'b', [img('p1'), img('theirs')]), v: { ...r1.v, a: '对方改了名称' } }] };
+  const merged = merge3(base, mine, theirs).records[0];
+  assert.deepEqual(merged.imgs.b.map((x) => x.id).sort(), ['mine', 'p1', 'theirs']); assert.equal(merged.v.a, '对方改了名称');
+});
 console.log(process.exitCode ? '有失败' : `全部通过（${n} 组）`);
