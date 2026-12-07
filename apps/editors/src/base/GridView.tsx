@@ -4,9 +4,10 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { constructTable, createColumnHelper, tableFeatures, type Table } from '@tanstack/react-table';
+import { useSession } from '../shell/session';
 import { Icon, cx } from '../shell/ui';
-import { AttachPop, ButtonCell, CellView, Picker, ScanModal, Stars } from './cells';
-import { FT, dateInput, dateStore, isAuto, isChoice, isListType, isNumeric, isUserType, locOf, locSet, val, type Content, type Field, type Rec, type UserMap, type View } from './model';
+import { AttachPop, ButtonCell, CellView, ImgChips, ImgView, Picker, ScanModal, Stars, pastedImages, uploadImgs } from './cells';
+import { FT, dateInput, dateStore, imgsOf, isAuto, isChoice, isListType, isNumeric, isUserType, locOf, locSet, val, type Content, type Field, type FileVal, type Rec, type UserMap, type View } from './model';
 
 const features = tableFeatures({});
 const helper = createColumnHelper<typeof features, Rec>();
@@ -42,6 +43,9 @@ const RH = 36, OVERSCAN = 12;
 export interface GridProps {
   c: Content; view: View; recs: Rec[]; fields: Field[]; users: UserMap; ro: boolean;
   onSet: (rid: string, fid: string, v: unknown) => void;
+  /** 文本格子里贴的图片：接在后面、按文件编号去掉 */
+  onAddImgs: (rid: string, fid: string, files: FileVal[]) => void;
+  onDelImg: (rid: string, fid: string, id: string) => void;
   onOpen: (rid: string) => void;
   /** 新增一条记录，返回编号 */
   onAdd: () => string;
@@ -49,7 +53,8 @@ export interface GridProps {
   onAddField: () => void;
 }
 
-export function GridView({ c, view, recs, fields, users, ro, onSet, onOpen, onAdd, onFieldMenu, onAddField }: GridProps) {
+export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, onDelImg, onOpen, onAdd, onFieldMenu, onAddField }: GridProps) {
+  const s = useSession();
   const columns = useMemo(() => helper.columns(fields.map((f) => helper.accessor((r: Rec) => val(f, r), { id: f.id, header: f.name }))), [fields]);
   // 只用 react-table 的列模型（列定义、表头分组、按行取格子），实例随列和数据重建；为什么不用 useTable 见 staticBindings 的注释
   const table = useMemo(() => constructTable({ features: { ...features, coreReactivityFeature: staticBindings() }, columns, data: recs, getRowId: (r) => r.id }), [columns, recs]);
@@ -58,6 +63,10 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onOpen, onAd
   const [pick, setPick] = useState<{ rid: string; fid: string; at: { x: number; y: number } } | null>(null);
   /** 只能扫码录入的条码：点格子直接开摄像头 */
   const [scan, setScan] = useState<{ rid: string; fid: string } | null>(null);
+  /** 文本格子里正在传的图片：「记录:字段」→ 还有几张 */
+  const [sending, setSending] = useState<Record<string, number>>({});
+  /** 点开看大图：哪个格子的第几张 */
+  const [img, setImg] = useState<{ rid: string; fid: string; at: number } | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0), [vh, setVh] = useState(600);
   const pendingBottom = useRef(false);
@@ -80,6 +89,17 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onOpen, onAd
   const cols = fields.length + 2;
 
   const commitText = (rid: string, f: Field, raw: string, old: unknown) => { onSet(rid, f.id, isNumeric(f.type) ? (raw.trim() === '' || !Number.isFinite(Number(raw)) ? '' : Number(raw)) : f.type === 'date' ? dateStore(f, raw) : f.type === 'location' ? locSet(old, raw) : raw); setEdit(null); };
+  /**
+   * 文本格子的输入框里粘贴了图片：传上去、接在这个格子的图片后面。输入框不收起来，字可以接着打；
+   * 传的时候格子右边转圈，传完换成小图（传完时输入框已经收起来了也一样记得上，按记录和字段的编号记）
+   */
+  const pasteImgs = async (rid: string, fid: string, files: File[]) => {
+    const key = rid + ':' + fid, bump = (d: number) => setSending((o) => { const n = (o[key] ?? 0) + d, next = { ...o }; if (n > 0) next[key] = n; else delete next[key]; return next; });
+    bump(files.length);
+    const done = await uploadImgs(s, files);
+    bump(-files.length);
+    if (done.length) onAddImgs(rid, fid, done);
+  };
   const clickCell = (e: React.MouseEvent<HTMLTableCellElement>, rid: string, f: Field, v: unknown) => {
     const r = e.currentTarget.getBoundingClientRect();
     // 附件只读时也能点开看、下载；评分的星星自己接点击；系统字段不能改
@@ -97,6 +117,8 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onOpen, onAd
   const addRow = () => { const id = onAdd(); const f = fields.find((x) => x.type === 'text') ?? fields.find(typed); pendingBottom.current = true; if (f) setEdit({ rid: id, fid: f.id }); };
   const pickField = pick ? byId.get(pick.fid) : undefined, pickRec = pick ? recs.find((r) => r.id === pick.rid) : undefined;
   const closePick = useCallback(() => setPick(null), []);
+  const imgRec = img ? recs.find((r) => r.id === img.rid) : undefined, imgField = img ? byId.get(img.fid) : undefined;
+  const imgFiles = imgRec && imgField ? imgsOf(imgField, imgRec) : [];
 
   return <div ref={wrap} className="bs-wrap" onScroll={onScroll}>
     <table className={cx('bs-grid', !ro && 'editable')} style={{ width: total }}>
@@ -110,9 +132,13 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onOpen, onAd
         {rows.slice(start, end).map((row, i) => <tr key={row.id} className="bs-row">
           <td className="bs-n click" title="打开记录" onClick={() => onOpen(row.id)}>{start + i + 1}</td>
           {row.getAllCells().map((cell) => { const f = byId.get(cell.column.id)!, v = cell.getValue(); const editing = edit && edit.rid === row.id && edit.fid === f.id;
+            // 文本格子里贴的图片：字后面跟小图；正在改字时小图浮在输入框右边（只是看得到，点不到，免得一点就把输入框收了）
+            const imgs = f.type === 'text' ? imgsOf(f, row.original) : [], busy = f.type === 'text' ? sending[row.id + ':' + f.id] ?? 0 : 0, pics = imgs.length > 0 || busy > 0;
             return <td key={cell.id} className={cx('bs-cell', isNumeric(f.type) && f.type !== 'rating' && f.type !== 'progress' && 'num', isAuto(f.type) && 'auto', editing && 'editing')} onClick={(e) => clickCell(e, row.id, f, v)}>
-              {editing ? <input className="bs-cellin" autoFocus type={isNumeric(f.type) ? 'number' : f.type === 'date' ? (f.time ? 'datetime-local' : 'date') : f.type === 'phone' ? 'tel' : f.type === 'email' ? 'email' : 'text'} step="any" defaultValue={f.type === 'date' ? dateInput(f, v) : f.type === 'location' ? (typeof v === 'string' ? v : locOf(v)?.addr ?? '') : v == null ? '' : String(v)}
-                onBlur={(e) => commitText(row.id, f, e.target.value, v)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitText(row.id, f, e.currentTarget.value, v); } else if (e.key === 'Escape') { e.preventDefault(); setEdit(null); } }} />
+              {editing ? <><input className="bs-cellin" autoFocus style={pics ? { paddingRight: 16 + Math.min(imgs.length, 3) * 28 + (imgs.length > 3 ? 24 : 0) + (busy ? 18 : 0) } : undefined}
+                onPaste={f.type === 'text' ? (e) => { const files = pastedImages(e.clipboardData); if (files.length) { e.preventDefault(); void pasteImgs(row.id, f.id, files); } } : undefined} type={isNumeric(f.type) ? 'number' : f.type === 'date' ? (f.time ? 'datetime-local' : 'date') : f.type === 'phone' ? 'tel' : f.type === 'email' ? 'email' : 'text'} step="any" defaultValue={f.type === 'date' ? dateInput(f, v) : f.type === 'location' ? (typeof v === 'string' ? v : locOf(v)?.addr ?? '') : v == null ? '' : String(v)}
+                onBlur={(e) => commitText(row.id, f, e.target.value, v)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitText(row.id, f, e.currentTarget.value, v); } else if (e.key === 'Escape') { e.preventDefault(); setEdit(null); } }} />{pics ? <span className="bs-cellimgs"><ImgChips files={imgs} busy={busy} /></span> : null}</>
+                : pics ? <span className="bs-tx"><span className="bs-tx-t"><CellView f={f} v={v} users={users} /></span><ImgChips files={imgs} busy={busy} onOpen={(at) => setImg({ rid: row.id, fid: f.id, at })} /></span>
                 : f.type === 'rating' && !ro ? <Stars v={v} onChange={(n) => onSet(row.id, f.id, n)} /> : f.type === 'button' ? <ButtonCell f={f} r={row.original} /> : <CellView f={f} v={v} users={users} />}
             </td>; })}
           <td />
@@ -125,6 +151,7 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onOpen, onAd
     {pick && pickField && pickRec ? (pickField.type === 'attach'
       ? <AttachPop v={pickRec.v[pickField.id]} at={pick.at} ro={ro} onChange={(v) => onSet(pick.rid, pick.fid, v)} onClose={closePick} />
       : <Picker f={pickField} v={pickRec.v[pickField.id]} users={users} at={pick.at} onChange={(v) => onSet(pick.rid, pick.fid, v)} onClose={closePick} />) : null}
+    {img && imgFiles.length ? <ImgView files={imgFiles} at={Math.min(img.at, imgFiles.length - 1)} onAt={(at) => setImg({ ...img, at })} onRemove={ro ? undefined : (id) => { onDelImg(img.rid, img.fid, id); setImg(null); }} onClose={() => setImg(null)} /> : null}
     {scan ? <ScanModal onCode={(code) => { onSet(scan.rid, scan.fid, code); setScan(null); }} onClose={() => setScan(null)} /> : null}
   </div>;
 }

@@ -6,17 +6,18 @@ import { assignable, howsFor, tableOf, type Book } from './book';
 import { FUNC_NAMES, formulaOk } from './formula';
 import { BT } from './i18n';
 import type { ImportNotes } from './lark';
-import { AGGS, COLORS, CURRENCIES, FT, OPS, TYPE_GROUPS, VT, curLabel, hasFlow, isAuto, isHidden, isLink, isOptType, isUserType, opNoVal, optsFrom, val,
-  type Act, type Agg, type Assign, type Content, type Field, type FieldType, type FilterOp, type Flow, type LookCond, type Opt, type Rec, type StageCfg, type UserMap, type View, type ViewType } from './model';
+import { AGGS, COLORS, CURRENCIES, FT, OPS, TYPE_GROUPS, VT, curLabel, hasFlow, imgsOf, isAuto, isHidden, isLink, isOptType, isUserType, opNoVal, optsFrom, val,
+  type Act, type Agg, type Assign, type Content, type Field, type FieldType, type FileVal, type FilterOp, type Flow, type LookCond, type Opt, type Rec, type StageCfg, type UserMap, type View, type ViewType } from './model';
 
 /* ---------- 记录 ---------- */
-export function RecordModal({ c, rec, users, ro, onSet, onDelete, onClose }: { c: Content; rec: Rec; users: UserMap; ro: boolean; onSet: (rid: string, fid: string, v: unknown) => void; onDelete: (rid: string) => void; onClose: () => void }) {
+export function RecordModal({ c, rec, users, ro, onSet, onAddImgs, onDelImg, onDelete, onClose }: { c: Content; rec: Rec; users: UserMap; ro: boolean; onSet: (rid: string, fid: string, v: unknown) => void; onAddImgs: (rid: string, fid: string, files: FileVal[]) => void; onDelImg: (rid: string, fid: string, id: string) => void; onDelete: (rid: string) => void; onClose: () => void }) {
   const [ask, setAsk] = useState(false);
   // 流程现在这个阶段要处理的字段：标出来，一眼看得到该填哪几项
   const todo = new Set(c.fields.filter((f) => f.type === 'stage').flatMap((f) => f.flow?.steps?.[String(rec.v[f.id] ?? '')]?.show ?? []));
   return <>
     <Modal title="记录" onClose={onClose} footer={<>{ro ? null : <button type="button" className="btn ghost" onClick={() => setAsk(true)}><Icon name="trash" />删除</button>}<span className="spacer" /><button type="button" className="btn primary" onClick={onClose}>完成</button></>}>
-      <div className="bs-rec">{c.fields.map((f) => <FieldRow key={f.id} label={<><Icon name={FT[f.type][0]} /> {f.name}{todo.has(f.id) ? <span className="bs-todo" aria-hidden="true" /> : null}</>} htmlFor={'br-' + f.id}>{f.type === 'button' ? <ButtonCell f={f} r={rec} /> : hasFlow(f) ? <StagePanel c={c} f={f} r={rec} users={users} disabled={ro} onChange={(v) => onSet(rec.id, f.id, v)} /> : <FieldInput id={'br-' + f.id} f={f} v={val(f, rec)} users={users} disabled={ro} onChange={(v) => onSet(rec.id, f.id, v)} />}</FieldRow>)}</div>
+      <div className="bs-rec">{c.fields.map((f) => <FieldRow key={f.id} label={<><Icon name={FT[f.type][0]} /> {f.name}{todo.has(f.id) ? <span className="bs-todo" aria-hidden="true" /> : null}</>} htmlFor={'br-' + f.id}>{f.type === 'button' ? <ButtonCell f={f} r={rec} /> : hasFlow(f) ? <StagePanel c={c} f={f} r={rec} users={users} disabled={ro} onChange={(v) => onSet(rec.id, f.id, v)} /> : <FieldInput id={'br-' + f.id} f={f} v={val(f, rec)} users={users} disabled={ro} onChange={(v) => onSet(rec.id, f.id, v)}
+        imgs={f.type === 'text' ? { files: imgsOf(f, rec), add: (x) => onAddImgs(rec.id, f.id, x), del: (id) => onDelImg(rec.id, f.id, id) } : undefined} />}</FieldRow>)}</div>
     </Modal>
     {ask ? <Confirm title="删除记录" text="删除后不能恢复，确定删除这条记录？" ok="删除" danger onOk={() => { onDelete(rec.id); onClose(); }} onClose={() => setAsk(false)} /> : null}
   </>;

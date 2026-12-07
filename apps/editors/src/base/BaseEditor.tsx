@@ -128,7 +128,15 @@ export function BaseEditor({ session: s }: { session: Session }) {
     if (f?.type === 'stage' && r) { const block = M.stageBlock(cur(), f, r, v, usersRef.current); if (block) { toast(blockText(block)); return; } }
     commit((c) => ({ ...c, records: c.records.map((r) => (r.id === rid ? { ...r, v: { ...r.v, [fid]: v }, ut: Date.now(), ...(me ? { ub: me } : {}) } : r)) }));
   }, [commit, commitBook, me]); // eslint-disable-line react-hooks/exhaustive-deps
-  const addRec = useCallback((preset: Record<string, unknown> = {}) => { const id = M.uid('r'); commit((c) => { const { rec, fields } = M.newRecord(c, id, preset, me); return { ...c, fields, records: [...c.records, rec] }; }); return id; }, [commit, me]);
+  /** 文本格子里贴的图片（存法见 model.ts 的 imgsOf）：接在后面 / 按文件编号去掉。都按记录现在的样子改，图片传完时格子里的字改过了也不会被盖掉 */
+  const patchImgs = useCallback((rid: string, fid: string, fn: (have: M.FileVal[]) => M.FileVal[]) => {
+    if (roRef.current) return;
+    commit((c) => { const f = M.fld(c, fid); if (f?.type !== 'text') return c; return { ...c, records: c.records.map((r) => (r.id === rid ? { ...M.withImgs(r, fid, fn(M.imgsOf(f, r))), ut: Date.now(), ...(me ? { ub: me } : {}) } : r)) }; });
+  }, [commit, me]);
+  const addImgs = useCallback((rid: string, fid: string, files: M.FileVal[]) => patchImgs(rid, fid, (have) => [...have, ...files.filter((x) => !have.some((y) => y.id === x.id))]), [patchImgs]);
+  const delImg = useCallback((rid: string, fid: string, id: string) => patchImgs(rid, fid, (have) => have.filter((x) => x.id !== id)), [patchImgs]);
+  // imgs：表单里文本字段贴的图片，跟着这条新记录
+  const addRec = useCallback((preset: Record<string, unknown> = {}, imgs?: Record<string, M.FileVal[]>) => { const id = M.uid('r'); commit((c) => { const { rec, fields } = M.newRecord(c, id, preset, me); const full = Object.entries(imgs ?? {}).reduce((r, [fid, files]) => (M.fld(c, fid)?.type === 'text' ? M.withImgs(r, fid, files) : r), rec); return { ...c, fields, records: [...c.records, full] }; }); return id; }, [commit, me]);
   const delRec = useCallback((rid: string) => commit((c) => ({ ...c, records: c.records.filter((r) => r.id !== rid) })), [commit]);
   const openRec = useCallback((rid: string) => setModal({ kind: 'rec', rid }), []);
   const addAndOpen = (preset?: Record<string, unknown>) => { if (ro) return; openRec(addRec(preset)); };
@@ -172,7 +180,8 @@ export function BaseEditor({ session: s }: { session: Session }) {
         if (f.type === 'autonum') nf = { ...nf, next: f.next };
         else { const num = M.renumber(records, f.id); records = num.records; nf = { ...nf, next: num.next }; }
       } else if (f.type !== nf.type || (nf.type === 'date' && !!f.time !== !!nf.time)) {
-        records = records.map((r) => ({ ...r, v: { ...r.v, [f.id]: M.coerce(nf, r.v[f.id], usersRef.current, f) } }));
+        // 文本里贴的图片：换成附件的并进附件，换成别的类型清掉
+        records = records.map((r) => M.moveImgs({ ...r, v: { ...r.v, [f.id]: M.coerce(nf, r.v[f.id], usersRef.current, f) } }, f, nf));
       }
       // 改了名：本表的公式里引用它的地方跟着改；它不再是关联了：顺着它的查找引用没东西可查，变成文本留下现在的字
       const fields = B.renameInFormulas(c, f.name, nf.name).map((x) => (x.id === f.id ? nf : M.isLink(f.type) && !M.isLink(nf.type) && x.type === 'lookup' && x.via === f.id ? { id: x.id, name: x.name, type: 'text' as const } : x));
@@ -187,7 +196,7 @@ export function BaseEditor({ session: s }: { session: Session }) {
     commitBook((b) => B.patchTable(B.unpair(b, f), tidRef.current, (c) => ({
       // 顺着这个关联字段的查找引用变成文本，留下现在的字
       fields: c.fields.filter((x) => x.id !== f.id).map((x) => (x.type === 'lookup' && x.via === f.id ? { id: x.id, name: x.name, type: 'text' as const } : x)),
-      records: c.records.map((r) => { const v = { ...r.v }; delete v[f.id]; return { ...r, v }; }),
+      records: c.records.map((r) => { const v = { ...r.v }; delete v[f.id]; return M.withImgs({ ...r, v }, f.id, []); }),
       views: c.views.map((v) => ({ ...v, hidden: v.hidden?.filter((x) => x !== f.id), filters: v.filters?.filter((x) => x.fid !== f.id), sort: v.sort?.fid === f.id ? null : v.sort, group: v.group === f.id ? undefined : v.group })),
     })));
   };
@@ -278,8 +287,8 @@ export function BaseEditor({ session: s }: { session: Session }) {
   const body = view.type === 'kanban' ? <KanbanView c={content} view={view} recs={recs} users={users} ro={ro} onOpen={openRec} onAdd={addAndOpen} onSet={setVal} />
     : view.type === 'gallery' ? <GalleryView c={content} view={view} recs={recs} users={users} ro={ro} onOpen={openRec} onAdd={addAndOpen} onSet={setVal} />
     : view.type === 'calendar' ? <CalendarView c={content} view={view} recs={recs} users={users} ro={ro} onOpen={openRec} onAdd={addAndOpen} onSet={setVal} onGroup={(fid) => patchView(view.id, { group: fid })} />
-    : view.type === 'form' ? <FormView c={content} view={view} users={users} ro={ro} title={title} onSubmit={(v) => { addRec(v); toast('已提交，成为一条新记录'); const g = content.views.find((x) => x.type === 'grid'); if (g) setCurId(g.id); }} />
-    : <GridView key={content.id + view.id} c={content} view={view} recs={recs} fields={fields} users={users} ro={ro} onSet={setVal} onOpen={openRec} onAdd={addRec} onFieldMenu={openFieldMenu} onAddField={addFieldBtn} />;
+    : view.type === 'form' ? <FormView c={content} view={view} users={users} ro={ro} title={title} onSubmit={(v, imgs) => { addRec(v, imgs); toast('已提交，成为一条新记录'); const g = content.views.find((x) => x.type === 'grid'); if (g) setCurId(g.id); }} />
+    : <GridView key={content.id + view.id} c={content} view={view} recs={recs} fields={fields} users={users} ro={ro} onSet={setVal} onAddImgs={addImgs} onDelImg={delImg} onOpen={openRec} onAdd={addRec} onFieldMenu={openFieldMenu} onAddField={addFieldBtn} />;
 
   const rec = modal?.kind === 'rec' ? content.records.find((r) => r.id === modal.rid) : undefined;
   const ctx = useMemo(() => ({ book, users, groups, run: runBtn, openChat }), [book, users, groups, runBtn, openChat]);
@@ -336,7 +345,7 @@ export function BaseEditor({ session: s }: { session: Session }) {
       <MenuItem icon="trash" label={BT.delTable} crit onClick={() => { if (book.tables.length <= 1) toast(BT.keepOneTable); else setModal({ kind: 'delTable', table: menu.t }); closeMenu(); }} />
     </Popover> : null}
 
-    {rec ? <RecordModal c={content} rec={rec} users={users} ro={ro} onSet={setVal} onDelete={delRec} onClose={() => setModal(null)} /> : null}
+    {rec ? <RecordModal c={content} rec={rec} users={users} ro={ro} onSet={setVal} onAddImgs={addImgs} onDelImg={delImg} onDelete={delRec} onClose={() => setModal(null)} /> : null}
     {modal?.kind === 'field' ? <FieldModal field={modal.field} records={content.records} book={book} tid={content.id} onOk={(spec) => { if (modal.field) editField(modal.field, spec); else addField(spec, modal.at); setModal(null); }} onClose={() => setModal(null)} /> : null}
     {modal?.kind === 'fields' ? <FieldsModal c={content} view={view} ro={ro} onHide={hideField} onEdit={(f) => setModal({ kind: 'field', field: f })} onDelete={(f) => { delField(f); }} onAdd={() => setModal({ kind: 'field' })} onClose={() => setModal(null)} /> : null}
     {modal?.kind === 'view' ? <ViewModal view={modal.view} onOk={(name, type) => { if (modal.view) patchView(modal.view.id, { name }); else addView(name, type); setModal(null); }} onClose={() => setModal(null)} /> : null}

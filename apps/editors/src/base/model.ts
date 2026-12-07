@@ -75,7 +75,11 @@ export interface Field {
   scan?: boolean;
 }
 /** 记录。ct / ut 是创建、最后修改的时间（毫秒），cb / ub 是谁；2026-11-10 以前建的记录没有，对应的字段显示为空 */
-export interface Rec { id: string; v: Record<string, unknown>; ct?: number; ut?: number; cb?: string; ub?: string }
+export interface Rec {
+  id: string; v: Record<string, unknown>; ct?: number; ut?: number; cb?: string; ub?: string;
+  /** 文本字段里贴的图片，按字段编号放；字还是 v 里的那个字符串（见 imgsOf） */
+  imgs?: Record<string, FileVal[]>;
+}
 /** 附件字段里的一个文件：就是宿主上传接口给的 EditorFile。签字字段的值也是它，另带谁签的、什么时候签的 */
 export interface FileVal { id: string; name: string; size: number; mime: string; url: string; by?: string; at?: number }
 /** 地理位置的值：只有文字时就是一个字符串；定过位的带经纬度 */
@@ -220,6 +224,7 @@ export function normalize(raw: unknown): Content {
     const rec: Rec = { id: String(r.id ?? 'r' + (i + 1)), v: isObj(r.v) ? r.v : {} };
     const ct = stampOf(r.ct), ut = stampOf(r.ut), cb = whoOf(r.cb), ub = whoOf(r.ub);
     if (ct) rec.ct = ct; if (ut) rec.ut = ut; if (cb) rec.cb = cb; if (ub) rec.ub = ub;
+    if (isObj(r.imgs)) { const imgs = Object.fromEntries(Object.entries(r.imgs).map(([k, x]) => [k, filesOf(x)] as const).filter(([, x]) => x.length)); if (Object.keys(imgs).length) rec.imgs = imgs; }
     return rec;
   });
   const views: View[] = (Array.isArray(raw.views) ? raw.views : []).filter(isObj).map((v, i) => ({
@@ -293,7 +298,7 @@ export const hasFlow = (f: Field) => f.type === 'stage' && !!f.flow && (!!f.flow
 /** 一个阶段的流转条件里这条记录还没满足的，写成「字段名 条件」给人看 */
 export function stageMissing(c: Content, f: Field, stage: string, r: Rec, users: UserMap): string[] {
   const out: string[] = [];
-  for (const flt of f.flow?.steps?.[stage]?.need ?? []) { const g = fld(c, flt.fid); if (g && !matches(g, val(g, r), flt, users)) out.push(flt.op === 'nempty' ? g.name : filterDesc(c, flt)); }
+  for (const flt of f.flow?.steps?.[stage]?.need ?? []) { const g = fld(c, flt.fid); if (g && !matchesRec(g, r, flt, users)) out.push(flt.op === 'nempty' ? g.name : filterDesc(c, flt)); }
   return out;
 }
 /**
@@ -324,6 +329,25 @@ export const isEmpty = (v: unknown) => v == null || v === '' || v === false || (
 /** 附件字段的值整理成文件列表，坏掉的项丢掉 */
 export const filesOf = (v: unknown): FileVal[] => (Array.isArray(v) ? v : []).filter((x): x is FileVal => isObj(x) && typeof x.id === 'string' && !!x.id)
   .map((x) => ({ id: x.id, name: String(x.name ?? x.id), size: Number(x.size) || 0, mime: String(x.mime ?? ''), url: String(x.url ?? '') }));
+/**
+ * 文本字段里贴的图片（用户 2026-12-07 截图里圈着「备注」一列：「多维表格的文本类型可以支持直接粘贴图片」）。
+ * 字还是 v 里的那个字符串，图片另放在记录的 imgs[字段编号] 里（和附件一样是 s.client.upload 的结果）：这样公式、查找引用、筛选、排序、记录的标题、
+ * 导出、平台那边的搜索 / AI / 开放接口读到的文本都还是纯文字，一处都不用跟着改；几个人同时编辑时也按文件编号合并，两人各贴一张都留得下。
+ * 只有文本类型有；字段换成别的类型时见 moveImgs。
+ */
+export const imgsOf = (f: Field, r: Rec): FileVal[] => (f.type === 'text' ? filesOf(r.imgs?.[f.id]) : []);
+/** 换掉一条记录某个字段的图片：空了把这个键去掉，一张都没有时记录上不留 imgs */
+export function withImgs(r: Rec, fid: string, files: FileVal[]): Rec {
+  const imgs = { ...r.imgs }; if (files.length) imgs[fid] = files; else delete imgs[fid];
+  const { imgs: _old, ...rest } = r;
+  return Object.keys(imgs).length ? { ...rest, imgs } : rest;
+}
+/** 字段换了类型（值已经按 coerce 转好）：文本里贴的图片，换成附件的接到附件后面，换成别的类型没处放、和转不了的值一样清掉 */
+export function moveImgs(r: Rec, old: Field, to: Pick<Field, 'type'>): Rec {
+  const files = imgsOf(old, r); if (!files.length || to.type === 'text') return r;
+  const next = withImgs(r, old.id, []);
+  return to.type === 'attach' ? { ...next, v: { ...next.v, [old.id]: [...filesOf(next.v[old.id]), ...files] } } : next;
+}
 const p2 = (n: number) => String(n).padStart(2, '0');
 /** 时间戳（毫秒）写成本地时间的 YYYY-MM-DD HH:mm */
 export const fmtStamp = (ms: unknown) => { const n = Number(ms); if (!Number.isFinite(n) || n <= 0) return ''; const d = new Date(n); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
@@ -406,6 +430,12 @@ export function matches(f: Field, v: unknown, flt: Filter, users: UserMap): bool
   return flt.op === 'ne' || flt.op === 'nhas' ? !hit : hit;
 }
 
+/** 按整条记录判断一个条件：文本格子里没有字、只贴了图片的不算空（「为空」「不为空」、流程的「填了才能进入下一阶段」） */
+export function matchesRec(f: Field, r: Rec, flt: Filter, users: UserMap): boolean {
+  if (opNoVal(flt.op) && imgsOf(f, r).length) return flt.op === 'nempty';
+  return matches(f, val(f, r), flt, users);
+}
+
 /** 条件里的值：选了几个就是那几个，否则是填的那一个 */
 export const filterVals = (flt: Filter) => (flt.vals?.length ? flt.vals : [flt.val.trim()]);
 /** 筛选条件起不起作用：选了字段，而且填了值（「为空」「不为空」不用填） */
@@ -416,7 +446,7 @@ export const activeFilters = (v: View) => (v.filters ?? []).filter(filterActive)
 /** 留下满足全部条件的记录 */
 export function applyFilters(c: Content, recs: Rec[], filters: Filter[] | undefined, users: UserMap): Rec[] {
   const on = (filters ?? []).filter(filterActive).map((flt) => ({ flt, f: fld(c, flt.fid) })).filter((x): x is { flt: Filter; f: Field } => !!x.f);
-  return on.length ? recs.filter((r) => on.every(({ flt, f }) => matches(f, val(f, r), flt, users))) : recs;
+  return on.length ? recs.filter((r) => on.every(({ flt, f }) => matchesRec(f, r, flt, users))) : recs;
 }
 
 export function sorted(c: Content, recs: Rec[], sort: Sort | null | undefined, users: UserMap): Rec[] {
