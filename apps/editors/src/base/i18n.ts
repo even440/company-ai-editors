@@ -61,6 +61,11 @@ const zh = {
   noteGroups: (names: string) => `表格视图里的分组（${names}）：表格视图还不能分组，可以另建一个看板`,
   noteDropped: (names: string) => `按钮字段（${names}）：Lark 里点了是跑自动化流程，这边要在字段设置里重新设置点了做什么（改记录、新增记录、发消息、打开地址）`,
   noteOther: 'Lark 里的权限角色、自动化流程、仪表盘不在导入范围里',
+  /* 表格视图：拖列宽、右键菜单（2026-12-10）。带数量的那几项是 [数量前的字, 数量后的字] */
+  resizeTip: '拖动调整列宽，双击恢复默认宽度', insCount: '数量',
+  insAbove: ['向上插入', '行'] as readonly [string, string], insBelow: ['向下插入', '行'] as readonly [string, string], insLeft: ['向左插入', '列'] as readonly [string, string], insRight: ['向右插入', '列'] as readonly [string, string],
+  openRec: '打开记录', delRec: '删除记录', delRecAsk: '删除后不能恢复，确定删除这条记录？', del: '删除', fieldN: (n: number) => `字段 ${n}`,
+  insHidden: (n: number) => `已插入 ${n} 行。它们不符合这个视图的筛选条件，现在看不到`, insSorted: (n: number, name: string) => `已插入 ${n} 行。这个视图按「${name}」排序，新的行排在排序决定的位置`,
 };
 export type BaseText = typeof zh;
 
@@ -119,6 +124,10 @@ const en: BaseText = {
   noteGroups: (names) => `Grouping in grid views (${names}): grid views can’t group yet; you can add a Kanban view instead`,
   noteDropped: (names) => `Button fields (${names}): in Lark they run automations; set up again here what a click does (update the record, add a record, send a message, open an address)`,
   noteOther: 'Lark roles and permissions, automations and dashboards aren’t imported',
+  resizeTip: 'Drag to resize the column; double-click to reset', insCount: 'How many',
+  insAbove: ['Insert', 'rows above'], insBelow: ['Insert', 'rows below'], insLeft: ['Insert', 'columns left'], insRight: ['Insert', 'columns right'],
+  openRec: 'Open record', delRec: 'Delete record', delRecAsk: 'This can’t be undone. Delete this record?', del: 'Delete', fieldN: (n) => `Field ${n}`,
+  insHidden: (n) => `Inserted ${n} row(s). They don’t match this view’s filters, so they’re hidden for now`, insSorted: (n, name) => `Inserted ${n} row(s). This view is sorted by “${name}”, so the new rows appear where the sort puts them`,
 };
 
 const pt: BaseText = {
@@ -176,6 +185,10 @@ const pt: BaseText = {
   noteGroups: (names) => `Agrupamento em visualizações de grade (${names}): a grade ainda não agrupa; você pode criar um Kanban`,
   noteDropped: (names) => `Campos de botão (${names}): no Lark eles executam automações; configure de novo aqui o que o clique faz (alterar o registro, criar um registro, enviar mensagem, abrir um endereço)`,
   noteOther: 'Funções e permissões, automações e painéis do Lark não são importados',
+  resizeTip: 'Arraste para ajustar a largura; clique duas vezes para voltar ao padrão', insCount: 'Quantidade',
+  insAbove: ['Inserir', 'linhas acima'], insBelow: ['Inserir', 'linhas abaixo'], insLeft: ['Inserir', 'colunas à esquerda'], insRight: ['Inserir', 'colunas à direita'],
+  openRec: 'Abrir registro', delRec: 'Excluir registro', delRecAsk: 'Não dá para desfazer. Excluir este registro?', del: 'Excluir', fieldN: (n) => `Campo ${n}`,
+  insHidden: (n) => `${n} linha(s) inserida(s). Elas não atendem aos filtros desta visualização e por isso não aparecem agora`, insSorted: (n, name) => `${n} linha(s) inserida(s). Esta visualização está ordenada por “${name}”; as novas linhas ficam onde a ordenação colocar`,
 };
 
 const ja: BaseText = {
@@ -233,6 +246,10 @@ const ja: BaseText = {
   noteGroups: (names) => `グリッドビューのグループ化（${names}）：グリッドビューはまだグループ化できません。カンバンを追加できます`,
   noteDropped: (names) => `ボタンフィールド（${names}）：Lark では自動化を実行しますが、こちらではクリック時の動作（レコードの変更、レコードの追加、メッセージ送信、アドレスを開く）を設定し直してください`,
   noteOther: 'Lark の権限ロール、自動化、ダッシュボードはインポートの対象外です',
+  resizeTip: 'ドラッグで列幅を変更、ダブルクリックで既定の幅に戻す', insCount: '数',
+  insAbove: ['上に', '行挿入'], insBelow: ['下に', '行挿入'], insLeft: ['左に', '列挿入'], insRight: ['右に', '列挿入'],
+  openRec: 'レコードを開く', delRec: 'レコードを削除', delRecAsk: '削除すると元に戻せません。このレコードを削除しますか？', del: '削除', fieldN: (n) => `フィールド ${n}`,
+  insHidden: (n) => `${n} 行を挿入しました。このビューのフィルター条件に合わないため、今は表示されません`, insSorted: (n, name) => `${n} 行を挿入しました。このビューは「${name}」で並べ替えているため、新しい行は並べ替えどおりの位置に表示されます`,
 };
 
 const ko: BaseText = {
@@ -290,6 +307,10 @@ const ko: BaseText = {
   noteGroups: (names) => `표 보기의 그룹(${names}): 표 보기는 아직 그룹을 지원하지 않습니다. 칸반을 따로 만들 수 있습니다`,
   noteDropped: (names) => `버튼 필드(${names}): Lark에서는 자동화를 실행하지만 여기서는 클릭 시 할 일(레코드 수정, 레코드 추가, 메시지 보내기, 주소 열기)을 다시 설정해야 합니다`,
   noteOther: 'Lark의 권한 역할, 자동화, 대시보드는 가져오지 않습니다',
+  resizeTip: '드래그해서 열 너비 조정, 두 번 클릭하면 기본 너비로', insCount: '개수',
+  insAbove: ['위에', '행 삽입'], insBelow: ['아래에', '행 삽입'], insLeft: ['왼쪽에', '열 삽입'], insRight: ['오른쪽에', '열 삽입'],
+  openRec: '레코드 열기', delRec: '레코드 삭제', delRecAsk: '삭제하면 되돌릴 수 없습니다. 이 레코드를 삭제할까요?', del: '삭제', fieldN: (n) => `필드 ${n}`,
+  insHidden: (n) => `${n}개 행을 삽입했습니다. 이 보기의 필터 조건에 맞지 않아 지금은 보이지 않습니다`, insSorted: (n, name) => `${n}개 행을 삽입했습니다. 이 보기는 「${name}」 기준으로 정렬되어 있어 새 행은 정렬된 위치에 나타납니다`,
 };
 
 export const BT = pick<BaseText>({ 'zh-CN': zh, en, 'pt-BR': pt, ja, ko });

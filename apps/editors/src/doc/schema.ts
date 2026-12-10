@@ -10,6 +10,7 @@ import { Anchors } from './anchors';
 import { Image } from './image';
 import { LineHeight } from './lineheight';
 import { ListStyle } from './liststyle';
+import { CellStyle } from './tablecell';
 import { textStyleExtensions } from './textstyle';
 
 /** Collaboration 扩展默认用的 Y.XmlFragment 名称；标题放在 Y.Text 'title' 里 */
@@ -27,6 +28,8 @@ export const schemaExtensions = (): Extensions => [
   // 字体、字号、颜色、底纹、对齐（textstyle.ts）和列表、编号的样式（liststyle.ts），2026-10-27；平台那一份也有
   ...textStyleExtensions(),
   ListStyle,
+  // 表格格子的底色和垂直对齐（tablecell.ts，2026-12-10）：tableCell / tableHeader 的 background、valign；平台那一份也有
+  CellStyle,
   // 行距（lineheight.ts，2026-11-25）：标题和段落的 lineHeight；平台那一份也有
   LineHeight,
 ];

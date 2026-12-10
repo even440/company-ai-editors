@@ -11,6 +11,7 @@
  * 格式（format.tsx，2026-10-27）：字体、字号、文字颜色、底纹、对齐，列表和编号的样式；表格拖竖线调列宽（schema.ts）。
  * 图片（paste.ts，2026-11-11）：截图、复制的图片直接粘贴，图片文件拖进来，工具栏选文件，都是传上去再插在光标处；带图的内容里别人打不开的图片也先传上去。
  * 正文里已经有的 data: 图片（inline-images.ts，2026-11-14）：能改的人打开后传上去换成文件地址，平台存正文时不认 data: 地址。
+ * 查找替换（find.ts、findbar.tsx）、按住 Ctrl 滚滚轮缩放页面（zoom.tsx）、格式刷（painter.ts），2026-12-10；查找和缩放只读的人也能用。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { Extensions, JSONContent } from '@tiptap/core';
@@ -27,17 +28,22 @@ import { useAiOutline } from './aioutline';
 import { DocComments } from './comments';
 import { contentOf, paragraphsOf, plainOf, type DocNode } from './content';
 import { toDocx, toMarkdown } from './export';
+import { Find } from './find';
+import { FindBar, findSeed } from './findbar';
 import { AlignPick, ColorPick, FontPick, LineHeightPick, ListPick, SizePick } from './format';
 import { T } from './i18n';
 import { imageSize, placeImages } from './images';
 import { importToHtml, titleOf } from './import';
 import { anchorNames, anchorOfHref, anchorValue, findAnchor, validAnchor } from './anchors';
 import { ImageResizer } from './imgsize';
+import { CellBgPick, CellVAlignPick, TableMenu } from './tabletools';
 import { caretAfterImage, imagePaste, imagesIn, type HtmlPaste, type PasteHandlers } from './paste';
 import { InlineImages } from './inline-images';
+import { usePainter } from './painter';
 import { Outline, TOC_WIDE, TocButton, tocOf, useToc, useTocOpen, useWide, type TocItem } from './outline';
 import { setHeadingLines } from './toc';
 import { Y_FIELD, Y_TITLE, schemaExtensions } from './schema';
+import { ViewTools, useZoom } from './zoom';
 import './doc.css';
 
 type CollabState = Extract<EditorToHost, { type: 'collab' }>['state'];
@@ -101,7 +107,8 @@ function Body({ s, ysess, editable, extra, onEditor, onUpdate, onSelection, onIm
 
 /* ---------- 工具栏 ---------- */
 
-function Tools({ editor, onImage, onLink }: { editor: Editor; onImage: () => void; onLink: () => void }) {
+function Tools({ editor, onImage, onLink, onFind }: { editor: Editor; onImage: () => void; onLink: () => void; onFind: () => void }) {
+  const painter = usePainter(editor);
   const st = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
@@ -123,6 +130,9 @@ function Tools({ editor, onImage, onLink }: { editor: Editor; onImage: () => voi
       <button type="button" className="tt" onClick={() => c().undo().run()} disabled={!st.undo} title="撤销（Ctrl+Z）"><Icon name="undo" /><span className="lbl">撤销</span></button>
       <button type="button" className="tt" onClick={() => c().redo().run()} disabled={!st.redo} title="重做（Ctrl+Shift+Z）"><Icon name="redo" /><span className="lbl">重做</span></button>
     </>}>
+      {/* 格式刷：单击刷一次，双击连着刷（painter.ts）。按下时不抢正文的焦点，选区留着 */}
+      <button type="button" className={cx('tt', painter.mode !== 'off' && 'on')} aria-pressed={painter.mode !== 'off'} title={T.painterTip} onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => { if (e.detail >= 2) return; const was = painter.mode; painter.toggle(); if (was === 'off') toast(T.painterOn); }} onDoubleClick={() => { painter.lock(); toast(T.painterLock); }}><Icon name="brush" /><span className="lbl">{T.painter}</span></button>
       <Select aria-label="段落样式" title="段落样式" value={st.block} onChange={setBlock} options={[['p', '正文'], ['h1', '标题 1'], ['h2', '标题 2'], ['h3', '标题 3'], ['h4', '标题 4'], ['h5', '标题 5'], ['h6', '标题 6']]} />
       <FontPick editor={editor} />
       <SizePick editor={editor} />
@@ -145,15 +155,12 @@ function Tools({ editor, onImage, onLink }: { editor: Editor; onImage: () => voi
         <ListPick editor={editor} type="orderedList" />
       </span>
       <span className="sep" />
-      {st.table ? <>
-        <button type="button" className="tt" onClick={() => c().addRowAfter().run()} title="在下面加一行">加行</button>
-        <button type="button" className="tt" onClick={() => c().addColumnAfter().run()} title="在右边加一列">加列</button>
-        <button type="button" className="tt" onClick={() => c().deleteRow().run()} title="删除这一行">删行</button>
-        <button type="button" className="tt" onClick={() => c().deleteColumn().run()} title="删除这一列">删列</button>
-        <button type="button" className="tt" onClick={() => c().deleteTable().run()}>删除表格</button>
-      </> : <button type="button" className="tt" onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} title="插入表格（插入后拖竖线调列宽）"><Icon name="grid" /><span className="lbl">表格</span></button>}
+      {/* 光标在表格里：表格菜单（插入、合并、拆分、标题行、删除）、单元格底色、垂直对齐（tabletools.tsx） */}
+      {st.table ? <><TableMenu editor={editor} /><CellBgPick editor={editor} /><CellVAlignPick editor={editor} /></>
+        : <button type="button" className="tt" onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} title={T.insTable}><Icon name="grid" /><span className="lbl">{T.tbl}</span></button>}
       <button type="button" className="tt" onClick={onImage} title={T.imgTip}><Icon name="image" /><span className="lbl">图片</span></button>
       <button type="button" className={cx('tt', st.link && 'on')} onClick={onLink} aria-pressed={st.link} title="链接"><Icon name="link" /><span className="lbl">链接</span></button>
+      <button type="button" className="tt" onClick={onFind} title={T.findTip}><Icon name="search" /><span className="lbl">{T.find}</span></button>
     </Toolbar>
   );
 }
@@ -280,6 +287,8 @@ export function DocEditor({ session: s }: { session: Session }) {
   const [ro, setRo] = useState(s.readonly);
   const roRef = useRef(ro); roRef.current = ro;
   const [editor, setEditor] = useState<Editor | null>(null);
+  /** 回调里用的编辑器：现取，不等重画 */
+  const editorRef = useRef(editor); editorRef.current = editor;
   const [link, setLink] = useState(false), [busy, setBusy] = useState<string | null>(null);
   // 正在传的图片有几张（粘贴、拖进来、工具栏选的）；和导入的进度 busy 分开记，连着贴几次也数得清
   const [sending, setSending] = useState(0);
@@ -291,7 +300,7 @@ export function DocEditor({ session: s }: { session: Session }) {
   const cmt = useMemo(() => new DocComments((m) => s.send(m)), [s]);
   // 粘贴、拖进来的图片（paste.ts）：处理函数在下面，每次现取
   const paste = useRef<PasteHandlers | null>(null);
-  const extra = useMemo(() => [cmt.extension(), imagePaste(() => paste.current!)], [cmt]);
+  const extra = useMemo(() => [cmt.extension(), imagePaste(() => paste.current!), Find], [cmt]);
   const [cmtOn, setCmtOn] = useState(false), [made, setMade] = useState(0);
   const comment = useCallback(() => { if (cmt.create()) setMade((n) => n + 1); else toast('先选中要评论的文字'); }, [cmt]);
   // 宿主可能在编辑器挂上之前就发来了评论列表（会话替我们记着）
@@ -311,6 +320,24 @@ export function DocEditor({ session: s }: { session: Session }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [cmt, comment]);
+
+  // 页面缩放（zoom.tsx）：按住 Ctrl 滚滚轮，或者用右下角的按钮
+  const { zoom, setZoom, zoomBy } = useZoom(bodyBox);
+  // 查找替换（find.ts）：Ctrl/⌘+F 打开、焦点在查找框；Ctrl+H（Mac 上 ⌘+⌥+F，⌘H 是系统的「隐藏窗口」）焦点在替换框。
+  // 挂在 window 上：只读时正文拿不到焦点也能用。seq 每按一次加一，面板开着时再按就把新选中的字带进去
+  const [find, setFind] = useState<{ seed: string; focus: 'find' | 'replace'; seq: number } | null>(null);
+  const openFind = useCallback((focus: 'find' | 'replace' = 'find') => { const e = editorRef.current; if (!e || e.isDestroyed) return; setFind((f) => ({ seed: findSeed(e), focus, seq: (f?.seq ?? 0) + 1 })); }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey) return;
+      const replace = e.code === 'KeyH' && e.ctrlKey && !e.metaKey && !e.altKey || e.code === 'KeyF' && e.metaKey && e.altKey;
+      if (!replace && !(e.code === 'KeyF' && !e.altKey)) return;
+      e.preventDefault();
+      openFind(replace ? 'replace' : 'find');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openFind]);
 
   // 协同连接：一篇文档一个 Y.Doc 和一条 WebSocket；点了「重试」就重连
   const [ysess, setYsess] = useState<YSession | null>(null), [attempt, setAttempt] = useState(0);
@@ -392,7 +419,6 @@ export function DocEditor({ session: s }: { session: Session }) {
   }, [s]);
   const onEditor = useCallback((e: Editor | null) => { setEditor(e); cmt.attach(e); if (import.meta.env.DEV) (window as unknown as { __editor?: Editor | null }).__editor = e; }, [cmt]);
   /** 看大图：全文的图片按出现的顺序交给宿主，at 是点的那张图片节点的位置 */
-  const editorRef = useRef(editor); editorRef.current = editor;
   const viewImage = useCallback((at: number) => {
     const e = editorRef.current;
     if (!e || e.isDestroyed) return;
@@ -525,11 +551,11 @@ export function DocEditor({ session: s }: { session: Session }) {
 
   return (
     <div className="ed" style={{ colorScheme: theme }} data-collab={collab ? conn : 'off'}>
-      {editable && editor ? <Tools editor={editor} onImage={() => fileInput.current?.click()} onLink={() => setLink(true)} /> : null}
+      {editable && editor ? <Tools editor={editor} onImage={() => fileInput.current?.click()} onLink={() => setLink(true)} onFind={() => openFind('find')} /> : null}
       <div className="ed-row">
         {showBody && editor && tocOpen ? <Outline editor={editor} items={toc} box={bodyBox} wide={tocWide} ai={canAi ? ai : null} onClose={() => setTocOpen(false)} /> : null}
         <div className="ed-body" ref={bodyBox}>
-          <article className="doc">
+          <article className="doc" style={zoom === 1 ? undefined : { zoom }}>
             {note}
             {busy || sending > 0 ? <div className="note ed-note ed-busy" role="status"><span className="spin" /> {busy ?? T.imgSending(sending)}</div> : null}
             {showBody ? <Body key={live ? `y${attempt}` : 'plain'} s={s} ysess={live ? ysess : null} editable={editable} extra={extra} onEditor={onEditor} onUpdate={onUpdate} onSelection={onSelection} onImage={viewImage} />
@@ -540,6 +566,8 @@ export function DocEditor({ session: s }: { session: Session }) {
           {editable && editor && showBody ? <ImageResizer editor={editor} box={bodyBox} /> : null}
         </div>
         {showBody && editor && (toc.length || (canAi && hasBody)) && !tocOpen ? <TocButton wide={tocWide} onOpen={openToc} /> : null}
+        {showBody && editor && find ? <FindBar key={editor.instanceId ?? 'e'} editor={editor} seed={find.seed} focus={find.focus} seq={find.seq} onClose={() => { setFind(null); editor.commands.focus(); }} /> : null}
+        {showBody && editor ? <ViewTools zoom={zoom} onZoom={setZoom} onZoomBy={zoomBy} onFind={find ? undefined : () => openFind('find')} /> : null}
       </div>
       <input ref={fileInput} type="file" accept="image/*" multiple className="sr" aria-label={T.imgPick} onChange={(e) => { const files = Array.from(e.target.files ?? []); e.target.value = ''; if (files.length) void insertImages(files); }} />
       {link && editor ? <LinkDialog editor={editor} onClose={() => setLink(false)} /> : null}

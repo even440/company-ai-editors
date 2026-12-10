@@ -139,6 +139,36 @@ export function BaseEditor({ session: s }: { session: Session }) {
   const addRec = useCallback((preset: Record<string, unknown> = {}, imgs?: Record<string, M.FileVal[]>) => { const id = M.uid('r'); commit((c) => { const { rec, fields } = M.newRecord(c, id, preset, me); const full = Object.entries(imgs ?? {}).reduce((r, [fid, files]) => (M.fld(c, fid)?.type === 'text' ? M.withImgs(r, fid, files) : r), rec); return { ...c, fields, records: [...c.records, full] }; }); return id; }, [commit, me]);
   const delRec = useCallback((rid: string) => commit((c) => ({ ...c, records: c.records.filter((r) => r.id !== rid) })), [commit]);
   const openRec = useCallback((rid: string) => setModal({ kind: 'rec', rid }), []);
+  /**
+   * 右键菜单「向上 / 向下插入 N 行」：在这条记录的前面 / 后面插进几条空记录（记录在内容里的先后就是没排序时显示的先后）。
+   * 视图有排序时新记录排在排序决定的位置、有筛选时可能看不到，这两种情况说一声，免得以为没插进去
+   */
+  const insertRecs = (rid: string, below: boolean, n: number) => {
+    if (roRef.current) return;
+    const ids = Array.from({ length: n }, () => M.uid('r'));
+    commit((c) => {
+      let fields = c.fields; const made: M.Rec[] = [];
+      for (const id of ids) { const r = M.newRecord({ ...c, fields }, id, {}, me); fields = r.fields; made.push(r.rec); }
+      const at = c.records.findIndex((r) => r.id === rid), records = c.records.slice();
+      records.splice(at < 0 ? records.length : at + (below ? 1 : 0), 0, ...made);
+      return { ...c, fields, records };
+    });
+    const c = cur(), v = c.views.find((x) => x.id === view.id) ?? view, shown = new Set(M.visibleRecords(c, v, usersRef.current).map((r) => r.id));
+    if (ids.some((id) => !shown.has(id))) toast(BT.insHidden(n));
+    else if (v.sort) toast(BT.insSorted(n, M.fld(c, v.sort.fid)?.name ?? ''));
+  };
+  /** 右键菜单「向左 / 向右插入 N 列」：在这个字段旁边插进几个文本字段，名字是没用过的「字段 N」；要改名、改类型点表头 */
+  const insertFields = (fid: string, right: boolean, n: number) => {
+    if (roRef.current) return;
+    commit((c) => {
+      const at = c.fields.findIndex((f) => f.id === fid), fields = c.fields.slice(), taken = new Set(fields.map((f) => f.name)), made: M.Field[] = [];
+      for (let k = fields.length + 1; made.length < n; k++) { const name = BT.fieldN(k); if (taken.has(name)) continue; taken.add(name); made.push({ id: M.uid('f'), name, type: 'text' }); }
+      fields.splice(at < 0 ? fields.length : at + (right ? 1 : 0), 0, ...made);
+      return { ...c, fields };
+    });
+  };
+  /** 拖表头的竖线调了列宽：存在视图里，换个视图是各自的宽度；null 是回到默认 */
+  const setWidth = (fid: string, w: number | null) => { const widths = { ...(view.widths ?? {}) }; if (w == null) delete widths[fid]; else widths[fid] = M.clampW(w); patchView(view.id, { widths: Object.keys(widths).length ? widths : undefined }); };
   const addAndOpen = (preset?: Record<string, unknown>) => { if (ro) return; openRec(addRec(preset)); };
 
   /* ---------- 字段 ---------- */
@@ -197,7 +227,7 @@ export function BaseEditor({ session: s }: { session: Session }) {
       // 顺着这个关联字段的查找引用变成文本，留下现在的字
       fields: c.fields.filter((x) => x.id !== f.id).map((x) => (x.type === 'lookup' && x.via === f.id ? { id: x.id, name: x.name, type: 'text' as const } : x)),
       records: c.records.map((r) => { const v = { ...r.v }; delete v[f.id]; return M.withImgs({ ...r, v }, f.id, []); }),
-      views: c.views.map((v) => ({ ...v, hidden: v.hidden?.filter((x) => x !== f.id), filters: v.filters?.filter((x) => x.fid !== f.id), sort: v.sort?.fid === f.id ? null : v.sort, group: v.group === f.id ? undefined : v.group })),
+      views: c.views.map((v) => ({ ...v, hidden: v.hidden?.filter((x) => x !== f.id), filters: v.filters?.filter((x) => x.fid !== f.id), sort: v.sort?.fid === f.id ? null : v.sort, group: v.group === f.id ? undefined : v.group, widths: v.widths && f.id in v.widths ? Object.fromEntries(Object.entries(v.widths).filter(([k]) => k !== f.id)) : v.widths })),
     })));
   };
   const hideField = (fid: string, hidden: boolean) => patchView(view.id, { hidden: hidden ? [...(view.hidden ?? []), fid] : (view.hidden ?? []).filter((x) => x !== fid) });
@@ -288,7 +318,7 @@ export function BaseEditor({ session: s }: { session: Session }) {
     : view.type === 'gallery' ? <GalleryView c={content} view={view} recs={recs} users={users} ro={ro} onOpen={openRec} onAdd={addAndOpen} onSet={setVal} />
     : view.type === 'calendar' ? <CalendarView c={content} view={view} recs={recs} users={users} ro={ro} onOpen={openRec} onAdd={addAndOpen} onSet={setVal} onGroup={(fid) => patchView(view.id, { group: fid })} />
     : view.type === 'form' ? <FormView c={content} view={view} users={users} ro={ro} title={title} onSubmit={(v, imgs) => { addRec(v, imgs); toast('已提交，成为一条新记录'); const g = content.views.find((x) => x.type === 'grid'); if (g) setCurId(g.id); }} />
-    : <GridView key={content.id + view.id} c={content} view={view} recs={recs} fields={fields} users={users} ro={ro} onSet={setVal} onAddImgs={addImgs} onDelImg={delImg} onOpen={openRec} onAdd={addRec} onFieldMenu={openFieldMenu} onAddField={addFieldBtn} />;
+    : <GridView key={content.id + view.id} c={content} view={view} recs={recs} fields={fields} users={users} ro={ro} onSet={setVal} onAddImgs={addImgs} onDelImg={delImg} onOpen={openRec} onAdd={addRec} onFieldMenu={openFieldMenu} onAddField={addFieldBtn} onWidth={setWidth} onInsertRecs={insertRecs} onInsertFields={insertFields} onDelete={delRec} />;
 
   const rec = modal?.kind === 'rec' ? content.records.find((r) => r.id === modal.rid) : undefined;
   const ctx = useMemo(() => ({ book, users, groups, run: runBtn, openChat }), [book, users, groups, runBtn, openChat]);

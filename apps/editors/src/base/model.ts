@@ -96,7 +96,12 @@ export interface View {
   sort?: Sort | null;
   /** 这个视图里隐藏的字段 */
   hidden?: string[];
+  /** 表格视图里拖过的列宽（像素），按字段编号放；没拖过的字段按类型用默认宽度（2026-12-10） */
+  widths?: Record<string, number>;
 }
+/** 列宽能拖到的范围 */
+export const MIN_W = 60, MAX_W = 800;
+export const clampW = (w: number) => Math.max(MIN_W, Math.min(MAX_W, Math.round(w)));
 export interface Content { fields: Field[]; records: Rec[]; views: View[] }
 
 /** 字段类型：[图标, 名称] */
@@ -203,6 +208,13 @@ const TYPES = Object.keys(FT) as FieldType[], VTYPES = Object.keys(VT) as ViewTy
 /** 小数位数最多几位 */
 export const MAX_DEC = 6;
 
+/** 视图里存的列宽：只留是数的，收进能拖到的范围 */
+function widthsIn(x: unknown): { widths?: Record<string, number> } {
+  if (!isObj(x)) return {};
+  const widths = Object.fromEntries(Object.entries(x).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1])).map(([k, w]) => [k, clampW(w)]));
+  return Object.keys(widths).length ? { widths } : {};
+}
+
 /** 把宿主给的 content 整理成可用的结构：缺字段的按空内容初始化，坏掉的项丢掉 */
 export function normalize(raw: unknown): Content {
   if (!isObj(raw) || !Array.isArray(raw.fields)) return emptyContent();
@@ -233,6 +245,7 @@ export function normalize(raw: unknown): Content {
     filters: (Array.isArray(v.filters) ? v.filters : [v.filter]).map(filterIn).filter((x): x is Filter => !!x),
     sort: isObj(v.sort) && typeof v.sort.fid === 'string' ? { fid: v.sort.fid, dir: v.sort.dir === 'desc' ? 'desc' : 'asc' } : null,
     hidden: Array.isArray(v.hidden) ? v.hidden.map(String) : undefined,
+    ...widthsIn(v.widths),
   }));
   if (!views.length) views.push({ id: 'v1', name: '表格视图', type: 'grid' });
   return { fields, records, views };

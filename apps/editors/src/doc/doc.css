@@ -181,3 +181,39 @@ span.toc-fold { cursor: default; }
 @media (pointer: coarse) { .toc-t { padding: 8px 6px; } .toc-fold { width: 28px; height: 32px; } }
 @media (prefers-reduced-motion: reduce) { .toc-fold .ic { transition: none; } }
 @media print { .doc-toc, .toc-veil, .toc-btn { display: none !important; } .ed-row { display: block; height: auto; } }
+
+/* 查找替换（find.ts、findbar.tsx，2026-12-10）：找到的地方浅黄，当前这一处橙色；面板浮在正文右上角 */
+.doc-body .find-hit { background: #ffe58a; color: #1f2329; border-radius: 2px; }
+.doc-body .find-hit.find-cur { background: #ff9b3d; box-shadow: 0 0 0 1px #ff9b3d; }
+.find-bar { position: absolute; z-index: 7; top: 10px; right: 20px; width: min(400px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+.find-row { display: flex; align-items: center; gap: 4px; }
+.find-in { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink-3); }
+.find-in:focus-within { border-color: var(--accent-btn); }
+.find-in .input { color: var(--ink); flex: 1; min-width: 0; width: auto; height: 26px; padding: 0; border: 0; background: none; box-shadow: none; outline: 0; font-size: 13.5px; }
+.find-n { flex: none; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.find-n.none { color: var(--crit-ink); }
+.find-aa { font-size: 12.5px; font-weight: 650; letter-spacing: -.02em; }
+.find-row .btn.sm { flex: none; }
+
+/* 页面缩放（zoom.tsx）和查找的入口：右下角的一小条，只读的人也有 */
+.doc-view { position: absolute; z-index: 6; right: 20px; bottom: 14px; display: flex; align-items: center; gap: 1px; padding: 3px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-sm); }
+.doc-view-b { display: inline-grid; place-items: center; min-width: 28px; height: 26px; padding: 0 4px; border: 0; border-radius: 7px; background: none; color: var(--ink-2); font: inherit; font-size: 12.5px; cursor: pointer; }
+.doc-view-b:hover { background: var(--surface-2); color: var(--ink); }
+.doc-view-b[disabled] { opacity: .4; cursor: default; }
+.doc-view-b.pct { min-width: 46px; font-variant-numeric: tabular-nums; }
+.doc-view-sep { width: 1px; height: 16px; background: var(--line); margin: 0 3px; }
+/* 手机上地方小：只留查找，放大缩小用两指捏 */
+@media (max-width: 600px) { .doc-view { right: 12px; bottom: 16px; } .doc-view-b:not(:first-child), .doc-view-sep { display: none; } }
+
+/* 格式刷（painter.ts）：拿着刷子时正文上的鼠标是一把刷子 */
+.doc-body.painting, .doc-body.painting * { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 16 16' fill='%23fff' stroke='%231f2329' stroke-width='1.2' stroke-linejoin='round'%3E%3Cpath d='M3 2.5h8.5v3H3zM11.5 4h1.5v3.5H7.5V9.5M6.5 9.5h2v4h-2z'/%3E%3C/svg%3E") 4 4, copy !important; }
+
+@media print { .find-bar, .doc-view { display: none !important; } .doc-body .find-hit { background: none; box-shadow: none; } .ed-body > .doc { zoom: 1 !important; } }
+
+/* 表格（tabletools.tsx、tablecell.ts，2026-12-10）：菜单里的分隔线、说明、删除；深色主题下有底色的格子里字换成深色（和文字底纹一样） */
+.fmt-d { height: 1px; background: var(--line); margin: 4px 2px; }
+.fmt-hint { margin: 0; padding: 2px 8px 4px; font-size: 12px; color: var(--ink-3); max-width: 200px; white-space: normal; }
+.fmt-i.crit { color: var(--crit-ink); }
+.fmt-i[disabled] { opacity: .45; cursor: default; }
+.fmt-pane .fmt-sw { grid-template-columns: repeat(7, 22px); }
+:root[data-theme="dark"] .doc-body :is(td, th)[data-bg] { color: #1f2329; }

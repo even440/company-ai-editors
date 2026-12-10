@@ -5,10 +5,11 @@
  * Markdown 里书签写成 <a id> 放在那一行前面。
  * 格式（2026-10-27）：对齐、字体、字号、文字颜色、底纹、列表和编号的样式、拖过的列宽都带到 Word 里；Markdown 表示不了，照旧只有文字。
  */
-import { AlignmentType, Bookmark, BorderStyle, Document, ExternalHyperlink, HeadingLevel, InternalHyperlink, ImageRun, LevelFormat, LineRuleType, Packer, Paragraph, ShadingType, Table, TableCell, TableLayoutType, TableRow, TextRun, WidthType, type ILevelsOptions, type IParagraphOptions, type ParagraphChild } from 'docx';
+import { AlignmentType, Bookmark, BorderStyle, Document, ExternalHyperlink, HeadingLevel, InternalHyperlink, ImageRun, LevelFormat, LineRuleType, Packer, Paragraph, ShadingType, Table, TableCell, TableLayoutType, TableRow, TextRun, VerticalAlign, WidthType, type ILevelsOptions, type IParagraphOptions, type ParagraphChild } from 'docx';
 import { anchorNames, anchorOfHref, slugOf, validAnchor } from './anchors';
 import type { DocNode } from './content';
 import { lineHeightOf } from './lineheight';
+import { cellBgOf, valignOf } from './tablecell';
 import { hexOf, ptOf, wordFont } from './textstyle';
 
 type Marks = { bold?: boolean; italic?: boolean; strike?: boolean; code?: boolean; link?: string; color?: string; bg?: string; font?: string; size?: number };
@@ -215,10 +216,13 @@ async function blocks(n: DocNode, w: WordCtx, ctx: { list?: { reference: string;
           const cells: TableCell[] = [];
           for (const cell of kids(r)) {
             const inner = await blocks(cell, w, { level: 0 }), px = grid ? pxOf(cell) : null;
+            const bg = cellBgOf(cell.attrs?.background), va = valignOf(cell.attrs?.valign);
             cells.push(new TableCell({
               children: inner.length ? inner : [new Paragraph('')],
               columnSpan: Number(cell.attrs?.colspan) > 1 ? Number(cell.attrs?.colspan) : undefined, rowSpan: Number(cell.attrs?.rowspan) > 1 ? Number(cell.attrs?.rowspan) : undefined,
-              shading: cell.type === 'tableHeader' ? { fill: 'F0F3F8' } : undefined,
+              // 设过底色的格子带着底色；没设过的标题格还是那个浅灰
+              shading: bg ? { type: ShadingType.CLEAR, fill: bg.slice(1), color: 'auto' } : cell.type === 'tableHeader' ? { fill: 'F0F3F8' } : undefined,
+              verticalAlign: va === 'middle' ? VerticalAlign.CENTER : va === 'bottom' ? VerticalAlign.BOTTOM : undefined,
               width: grid && px ? { size: Math.round(px.reduce((a, b) => a + b, 0) * TWIPS_PER_PX * grid.scale), type: WidthType.DXA } : undefined,
             }));
           }
