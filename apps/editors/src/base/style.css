@@ -21,7 +21,24 @@
 .bs-grid td.editing { padding: 0; overflow: visible; }
 .bs-cellin { position: absolute; inset: 0; width: 100%; height: 100%; border: 2px solid var(--accent-btn); border-radius: 0; padding: 0 10px; background: var(--surface); color: var(--ink); font: inherit; outline: 0; z-index: 2; }
 .bs-grid td.num .bs-cellin { text-align: right; }
-.bs-grid .bs-addrow td { border-left: 0; border-right: 0; }
+/* 「新增记录」贴在滚动区域的底边（2026-12-10）。合并边框的表格里贴住的格子不带边框，上面那条线用阴影画；
+   格子本身不能裁剪，不然里面的按钮没法在横向滚动时留在左边 */
+.bs-grid tfoot .bs-addrow td { position: sticky; bottom: 0; z-index: 1; border: 0; background: var(--surface); box-shadow: inset 0 1px 0 var(--line), inset 0 -1px 0 var(--line); overflow: visible; max-width: none; height: 40px; padding: 0; }
+.bs-grid tfoot .bs-addrow .btn { position: sticky; left: 8px; }
+/* 表格比窗口窄时，多出来的地方都给最后那一列（加字段的按钮），字段的列就是设的宽度，拖竖线时拖多少变多少 */
+.bs-grid th.bs-addf { width: auto; }
+/* 表头右边的竖线：按住拖动调列宽。平时看不出来，鼠标移上去、拖的时候亮出来 */
+.bs-grid th .bs-rz { position: absolute; top: 0; right: 0; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; z-index: 2; }
+.bs-grid th .bs-rz::after { content: ''; position: absolute; top: 4px; bottom: 4px; right: 0; width: 3px; border-radius: 2px; background: transparent; }
+.bs-grid th .bs-rz:hover::after, .bs-grid th .bs-rz.on::after { background: var(--accent-btn); }
+/* 点了右键的那一行 */
+.bs-grid tr.bs-row.ctx td { background: var(--accent-soft); }
+/* 右键菜单里带数量的一项：「向上插入 [3] 行」 */
+.bs-pop.bs-ctx { max-height: none; }
+.bs-pop .dmenu-i.bs-cnt { white-space: nowrap; gap: 8px; }
+.bs-pop .dmenu-i.bs-cnt .bs-cnt-t { flex: none; }
+.bs-pop .dmenu-i.bs-cnt .bs-cnt-t:last-child { flex: 1; }
+.bs-pop .dmenu-i.bs-cnt input.bs-cnt-n { width: 56px; min-width: 0; height: 26px; padding: 0 4px; text-align: center; flex: none; }
 .bs-grid .bs-empty, .bs-gal .bs-empty { text-align: center; color: var(--ink-3); padding: 32px; }
 .bs-user { gap: 6px; }
 .bs-multi { display: inline-flex; gap: 4px; }

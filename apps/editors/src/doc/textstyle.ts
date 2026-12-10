@@ -96,7 +96,7 @@ const inList = (list: [string, string][], hex: string) => list.some(([v]) => v =
 /** 粘贴进来的文字颜色留不留：工具栏里的都留；别的要是彩色、不太深也不太浅 */
 const keepColor = (v: string) => { const h = hexOf(v); return h && (inList(TEXT_COLORS, h) || (chroma(h) >= 0.3 && lum(h) >= 0.05 && lum(h) <= 0.7)) ? h : null; };
 /** 粘贴进来的底纹留不留：工具栏里的都留；别的要是彩色而且偏浅 */
-const keepBg = (v: string) => { const h = hexOf(v); return h && (inList(BG_COLORS, h) || (chroma(h) >= 0.15 && lum(h) >= 0.25)) ? h : null; };
+export const keepBg = (v: string) => { const h = hexOf(v); return h && (inList(BG_COLORS, h) || (chroma(h) >= 0.15 && lum(h) >= 0.25)) ? h : null; };
 
 /** 只在解析粘贴内容（HTML）时过滤这个属性：原来的 parseHTML 读出来的值，留不下就当没有 */
 function filtered<E extends typeof Color | typeof BackgroundColor | typeof FontFamily | typeof FontSize>(ext: E, attr: string, keep: (v: string) => string | null): E {

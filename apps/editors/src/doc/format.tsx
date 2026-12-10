@@ -14,7 +14,7 @@ import { ALIGNS, BG_COLORS, FONTS, SIZES, TEXT_COLORS, fontLabel, hexOf, type Al
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** 按钮加弹出的面板。label 为空时只有一个小三角（列表、编号旁边那个） */
-function Drop({ label, title, split, children }: { label?: ReactNode; title: string; split?: boolean; children: (close: () => void) => ReactNode }) {
+export function Drop({ label, title, split, children }: { label?: ReactNode; title: string; split?: boolean; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null), pane = useRef<HTMLDivElement>(null);
   useEffect(() => {

@@ -5,8 +5,8 @@
  * 这样居中和合并是同一步，撤销一次两样一起退回。全部合并、垂直合并、水平合并最后都走这条命令。
  * 那一格已经设过的对齐方向不动（比如特意设了靠左）。
  */
-import { HorizontalAlign, IUniverInstanceService, ObjectMatrix, UniverInstanceType, VerticalAlign, type ICellData, type IRange, type IStyleData, type Univer, type Workbook } from '@univerjs/presets';
-import { AddWorksheetMergeCommand, SetRangeValuesMutation, SetRangeValuesUndoMutationFactory, SheetInterceptorService, type ISetRangeValuesMutationParams } from '@univerjs/preset-sheets-core';
+import { HorizontalAlign, IUniverInstanceService, ObjectMatrix, UniverInstanceType, VerticalAlign, type FUniver, type ICellData, type IRange, type IStyleData, type Univer, type Workbook } from '@univerjs/presets';
+import { AddWorksheetMergeAllCommand, AddWorksheetMergeCommand, AddWorksheetMergeHorizontalCommand, AddWorksheetMergeVerticalCommand, RemoveWorksheetMergeCommand, SetRangeValuesMutation, SetRangeValuesUndoMutationFactory, SheetInterceptorService, type ISetRangeValuesMutationParams } from '@univerjs/preset-sheets-core';
 
 const NOTHING = { redos: [], undos: [] };
 
@@ -37,4 +37,23 @@ export function centerOnMerge(univer: Univer): { dispose(): void } {
       };
     },
   });
+}
+
+/**
+ * 右键菜单里加「合并单元格」（用户 2026-12-10：「在线表格没有合并单元格功能」——合并其实在工具栏上，是个没有字的图标，
+ * 截图里是选中一片格子点了右键，菜单里找不到）。放在格子的右键菜单里「插入」「删除」那一组，展开是全部合并、垂直合并、水平合并、取消合并，
+ * 走的是工具栏那几条命令：合并会丢内容时的提示、合并后居中（上面的 centerOnMerge）、撤销都一样。只读时 Univer 不出右键菜单。
+ * 一个 Univer 实例调一次。
+ */
+export function mergeInContextMenu(api: FUniver): void {
+  try {
+    const item = (key: string, icon: string, action: string) => api.createMenu({ id: 'cai.merge.' + key, title: 'sheets-ui.merge.' + key, icon, action });
+    api.createSubmenu({ id: 'cai.merge', title: '合并单元格', icon: 'MergeAllIcon' })
+      .addSubmenu(item('all', 'MergeAllIcon', AddWorksheetMergeAllCommand.id))
+      .addSubmenu(item('vertical', 'VerticalIntegrationIcon', AddWorksheetMergeVerticalCommand.id))
+      .addSubmenu(item('horizontal', 'HorizontalMergeIcon', AddWorksheetMergeHorizontalCommand.id))
+      .addSeparator()
+      .addSubmenu(item('cancel', 'CancelMergeIcon', RemoveWorksheetMergeCommand.id))
+      .appendTo(['contextMenu.mainArea', 'contextMenu.layout']);
+  } catch { /* 菜单加不上：工具栏上的合并按钮还在 */ }
 }

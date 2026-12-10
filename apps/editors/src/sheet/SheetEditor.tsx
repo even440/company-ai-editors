@@ -16,7 +16,7 @@ import { Icon, Toaster, toast } from '../shell/ui';
 import { SheetComments } from './comments';
 import { centerMerged, csvBlob, emptyWorkbook, fromSheetJS, isWorkbookData, lastRowOf, plainOf, readSpreadsheet, withRoom, xlsxBlob } from './convert';
 import { applyCells, cellChanges } from './live';
-import { centerOnMerge } from './merge';
+import { centerOnMerge, mergeInContextMenu } from './merge';
 
 /** 这些 mutation 不改内容（渲染时算行高、过滤器脏标记、权限点、空操作），不算改动 */
 const NOT_A_CHANGE = new Set([
@@ -121,6 +121,7 @@ export function SheetEditor({ session: s }: { session: Session }) {
       // 行列补到铺满屏幕（按屏幕宽度算，窗口以后拉大也够）；合并的格子没设过对齐的居中
       const wb = api.createWorkbook(centerMerged(withRoom(data, Math.max(el.clientWidth, window.screen?.width ?? 0))));
       permissionInit ??= watchPermissionInit();
+      if (!mergeCenter) mergeInContextMenu(api);
       mergeCenter ??= centerOnMerge(univer);
       cmt.attach(wb);
       // 第一次装好、Univer 自己的改动跑完以后接上「别人的改动合并进来」：这时的样子算和服务器一致

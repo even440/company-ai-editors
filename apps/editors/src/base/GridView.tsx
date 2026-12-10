@@ -5,9 +5,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { constructTable, createColumnHelper, tableFeatures, type Table } from '@tanstack/react-table';
 import { useSession } from '../shell/session';
-import { Icon, cx } from '../shell/ui';
-import { AttachPop, ButtonCell, CellView, ImgChips, ImgView, Picker, ScanModal, Stars, pastedImages, uploadImgs } from './cells';
-import { FT, dateInput, dateStore, imgsOf, isAuto, isChoice, isListType, isNumeric, isUserType, locOf, locSet, val, type Content, type Field, type FileVal, type Rec, type UserMap, type View } from './model';
+import { Confirm, Icon, cx } from '../shell/ui';
+import { AttachPop, ButtonCell, CellView, ImgChips, ImgView, MenuItem, Picker, Popover, ScanModal, Stars, pastedImages, uploadImgs } from './cells';
+import { BT } from './i18n';
+import { FT, clampW, dateInput, dateStore, imgsOf, isAuto, isChoice, isListType, isNumeric, isUserType, locOf, locSet, val, type Content, type Field, type FileVal, type Rec, type UserMap, type View } from './model';
 
 const features = tableFeatures({});
 const helper = createColumnHelper<typeof features, Rec>();
@@ -39,6 +40,8 @@ const WIDTH: Record<Field['type'], number> = {
 /** 带时间的日期要宽一点 */
 const widthOf = (f: Field) => (f.type === 'date' && f.time ? 170 : WIDTH[f.type]);
 const RH = 36, OVERSCAN = 12;
+/** 右键一次最多插入几行、几列 */
+const MAX_ROWS = 100, MAX_COLS = 20;
 
 export interface GridProps {
   c: Content; view: View; recs: Rec[]; fields: Field[]; users: UserMap; ro: boolean;
@@ -51,9 +54,30 @@ export interface GridProps {
   onAdd: () => string;
   onFieldMenu: (f: Field, at: { x: number; y: number }) => void;
   onAddField: () => void;
+  /** 拖表头的竖线调了列宽；null 是双击竖线、回到默认宽度 */
+  onWidth: (fid: string, w: number | null) => void;
+  /** 右键菜单：在这条记录的上面 / 下面插入几条空记录 */
+  onInsertRecs: (rid: string, below: boolean, n: number) => void;
+  /** 右键菜单：在这个字段的左边 / 右边插入几个文本字段 */
+  onInsertFields: (fid: string, right: boolean, n: number) => void;
+  onDelete: (rid: string) => void;
 }
 
-export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, onDelImg, onOpen, onAdd, onFieldMenu, onAddField }: GridProps) {
+/**
+ * 右键菜单里带数量的一项（「向上插入 [3] 行」）：点这一项就做，数量在中间的小框里改，框里按回车也做。
+ * 外层不用 button：按钮里不能再放输入框
+ */
+function CountItem({ icon, text, max, onRun }: { icon: string; text: readonly [string, string]; max: number; onRun: (n: number) => void }) {
+  const [raw, setRaw] = useState('1');
+  const n = Math.max(1, Math.min(max, Math.floor(Number(raw)) || 1));
+  return <div className="dmenu-i bs-cnt" role="menuitem" tabIndex={0} onClick={() => onRun(n)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onRun(n); } }}>
+    <Icon name={icon} /><span className="bs-cnt-t">{text[0]}</span>
+    <input className="input bs-cnt-n" type="number" inputMode="numeric" min={1} max={max} value={raw} aria-label={BT.insCount} onClick={(e) => e.stopPropagation()} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setRaw(e.target.value)} />
+    <span className="bs-cnt-t">{text[1]}</span>
+  </div>;
+}
+
+export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, onDelImg, onOpen, onAdd, onFieldMenu, onAddField, onWidth, onInsertRecs, onInsertFields, onDelete }: GridProps) {
   const s = useSession();
   const columns = useMemo(() => helper.columns(fields.map((f) => helper.accessor((r: Rec) => val(f, r), { id: f.id, header: f.name }))), [fields]);
   // 只用 react-table 的列模型（列定义、表头分组、按行取格子），实例随列和数据重建；为什么不用 useTable 见 staticBindings 的注释
@@ -67,6 +91,11 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
   const [sending, setSending] = useState<Record<string, number>>({});
   /** 点开看大图：哪个格子的第几张 */
   const [img, setImg] = useState<{ rid: string; fid: string; at: number } | null>(null);
+  /** 正在拖哪一列的竖线、拖到多宽了（松手才存进视图） */
+  const [drag, setDrag] = useState<{ fid: string; w: number } | null>(null);
+  /** 右键菜单：哪条记录、点在哪个字段的格子上（点在行号上没有字段） */
+  const [ctx, setCtx] = useState<{ rid: string; fid?: string; at: { x: number; y: number } } | null>(null);
+  const [del, setDel] = useState<string | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0), [vh, setVh] = useState(600);
   const pendingBottom = useRef(false);
@@ -85,7 +114,30 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
   const start = Math.max(0, Math.floor(scrollTop / RH) - OVERSCAN), end = Math.min(rows.length, Math.ceil((scrollTop + vh) / RH) + OVERSCAN);
   // 行号列按位数加宽，几千行时 4 位数字也放得下
   const nw = Math.max(44, 18 + String(rows.length).length * 8);
-  const total = fields.reduce((s, f) => s + widthOf(f), 0) + nw + 44;
+  /** 列宽：正在拖的 → 这个视图里拖过的 → 这种字段的默认宽度 */
+  const wOf = (f: Field) => (drag?.fid === f.id ? drag.w : view.widths?.[f.id] ?? widthOf(f));
+  const total = fields.reduce((s, f) => s + wOf(f), 0) + nw + 44;
+  /**
+   * 按住表头右边的竖线拖：跟着鼠标改宽度，松手存进视图（只读的人也能拖，只是不保存）。
+   * 指针抓在竖线上，松手后的那一下点击也落在竖线上、不会冒到表头去打开字段菜单
+   */
+  const startResize = (e: React.PointerEvent<HTMLElement>, f: Field) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const el = e.currentTarget, x0 = e.clientX, w0 = wOf(f);
+    let w = w0;
+    el.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => { w = clampW(w0 + ev.clientX - x0); setDrag({ fid: f.id, w }); };
+    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); setDrag(null); if (w !== w0) onWidth(f.id, w); };
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    setDrag({ fid: f.id, w });
+  };
+  /** 在一行上点右键：正在打字的输入框里留给浏览器自己的菜单（粘贴、拼写） */
+  const rowMenu = (e: React.MouseEvent, rid: string, fid?: string) => {
+    if ((e.target as Element | null)?.closest?.('.bs-cellin')) return;
+    e.preventDefault(); setEdit(null); setPick(null); setCtx({ rid, fid, at: { x: e.clientX, y: e.clientY } });
+  };
+  const closeCtx = useCallback(() => setCtx(null), []);
   const cols = fields.length + 2;
 
   const commitText = (rid: string, f: Field, raw: string, old: unknown) => { onSet(rid, f.id, isNumeric(f.type) ? (raw.trim() === '' || !Number.isFinite(Number(raw)) ? '' : Number(raw)) : f.type === 'date' ? dateStore(f, raw) : f.type === 'location' ? locSet(old, raw) : raw); setEdit(null); };
@@ -122,19 +174,20 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
 
   return <div ref={wrap} className="bs-wrap" onScroll={onScroll}>
     <table className={cx('bs-grid', !ro && 'editable')} style={{ width: total }}>
-      <colgroup><col style={{ width: nw }} />{fields.map((f) => <col key={f.id} style={{ width: widthOf(f) }} />)}<col /></colgroup>
+      <colgroup><col style={{ width: nw }} />{fields.map((f) => <col key={f.id} style={{ width: wOf(f) }} />)}<col /></colgroup>
       <thead>{table.getHeaderGroups().map((g) => <tr key={g.id}><th className="bs-n">#</th>
         {g.headers.map((h) => { const f = byId.get(h.column.id)!; const s = view.sort?.fid === f.id ? view.sort.dir : null; return <th key={h.id} title={`${f.name}（${FT[f.type][1]}）`} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onFieldMenu(f, { x: r.left, y: r.bottom + 2 }); }} onContextMenu={(e) => { e.preventDefault(); onFieldMenu(f, { x: e.clientX, y: e.clientY }); }}>
-          <span className="bs-th"><Icon name={FT[f.type][0]} /><b>{h.isPlaceholder ? null : String(h.column.columnDef.header ?? f.name)}</b>{s ? <Icon className="bs-sort" name={s === 'asc' ? 'up' : 'down'} /> : null}</span></th>; })}
+          <span className="bs-th"><Icon name={FT[f.type][0]} /><b>{h.isPlaceholder ? null : String(h.column.columnDef.header ?? f.name)}</b>{s ? <Icon className="bs-sort" name={s === 'asc' ? 'up' : 'down'} /> : null}</span>
+          <i className={cx('bs-rz', drag?.fid === f.id && 'on')} role="separator" aria-orientation="vertical" title={BT.resizeTip} onPointerDown={(e) => startResize(e, f)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); onWidth(f.id, null); }} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} /></th>; })}
         <th className="bs-addf">{ro ? null : <button type="button" className="btn ghost sm icon-only" onClick={onAddField} aria-label="添加字段" title="添加字段"><Icon name="plus" /></button>}</th></tr>)}</thead>
       <tbody>
         {start > 0 ? <tr aria-hidden="true"><td colSpan={cols} style={{ height: start * RH, padding: 0, border: 0 }} /></tr> : null}
-        {rows.slice(start, end).map((row, i) => <tr key={row.id} className="bs-row">
-          <td className="bs-n click" title="打开记录" onClick={() => onOpen(row.id)}>{start + i + 1}</td>
+        {rows.slice(start, end).map((row, i) => <tr key={row.id} className={cx('bs-row', ctx?.rid === row.id && 'ctx')}>
+          <td className="bs-n click" title="打开记录" onClick={() => onOpen(row.id)} onContextMenu={(e) => rowMenu(e, row.id)}>{start + i + 1}</td>
           {row.getAllCells().map((cell) => { const f = byId.get(cell.column.id)!, v = cell.getValue(); const editing = edit && edit.rid === row.id && edit.fid === f.id;
             // 文本格子里贴的图片：字后面跟小图；正在改字时小图浮在输入框右边（只是看得到，点不到，免得一点就把输入框收了）
             const imgs = f.type === 'text' ? imgsOf(f, row.original) : [], busy = f.type === 'text' ? sending[row.id + ':' + f.id] ?? 0 : 0, pics = imgs.length > 0 || busy > 0;
-            return <td key={cell.id} className={cx('bs-cell', isNumeric(f.type) && f.type !== 'rating' && f.type !== 'progress' && 'num', isAuto(f.type) && 'auto', editing && 'editing')} onClick={(e) => clickCell(e, row.id, f, v)}>
+            return <td key={cell.id} className={cx('bs-cell', isNumeric(f.type) && f.type !== 'rating' && f.type !== 'progress' && 'num', isAuto(f.type) && 'auto', editing && 'editing')} onClick={(e) => clickCell(e, row.id, f, v)} onContextMenu={(e) => rowMenu(e, row.id, f.id)}>
               {editing ? <><input className="bs-cellin" autoFocus style={pics ? { paddingRight: 16 + Math.min(imgs.length, 3) * 28 + (imgs.length > 3 ? 24 : 0) + (busy ? 18 : 0) } : undefined}
                 onPaste={f.type === 'text' ? (e) => { const files = pastedImages(e.clipboardData); if (files.length) { e.preventDefault(); void pasteImgs(row.id, f.id, files); } } : undefined} type={isNumeric(f.type) ? 'number' : f.type === 'date' ? (f.time ? 'datetime-local' : 'date') : f.type === 'phone' ? 'tel' : f.type === 'email' ? 'email' : 'text'} step="any" defaultValue={f.type === 'date' ? dateInput(f, v) : f.type === 'location' ? (typeof v === 'string' ? v : locOf(v)?.addr ?? '') : v == null ? '' : String(v)}
                 onBlur={(e) => commitText(row.id, f, e.target.value, v)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitText(row.id, f, e.currentTarget.value, v); } else if (e.key === 'Escape') { e.preventDefault(); setEdit(null); } }} />{pics ? <span className="bs-cellimgs"><ImgChips files={imgs} busy={busy} /></span> : null}</>
@@ -144,10 +197,23 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
           <td />
         </tr>)}
         {end < rows.length ? <tr aria-hidden="true"><td colSpan={cols} style={{ height: (rows.length - end) * RH, padding: 0, border: 0 }} /></tr> : null}
-        {ro ? null : <tr className="bs-addrow"><td colSpan={cols}><button type="button" className="btn ghost sm" onClick={addRow}><Icon name="plus" />新增记录</button></td></tr>}
         {!rows.length && ro ? <tr><td colSpan={cols} className="bs-empty">没有记录</td></tr> : null}
       </tbody>
+      {/* 「新增记录」贴在表格区域的底边：行多的时候不用一直拉到最后一行才看得到（用户 2026-12-10）；行少、没占满时还是紧跟在最后一行下面 */}
+      {ro ? null : <tfoot><tr className="bs-addrow"><td colSpan={cols}><button type="button" className="btn ghost sm" onClick={addRow}><Icon name="plus" />新增记录</button></td></tr></tfoot>}
     </table>
+    {ctx ? <Popover at={ctx.at} onClose={closeCtx} className="bs-ctx">
+      {ro ? null : <>
+        <CountItem icon="up" text={BT.insAbove} max={MAX_ROWS} onRun={(n) => { onInsertRecs(ctx.rid, false, n); closeCtx(); }} />
+        <CountItem icon="arrowdown" text={BT.insBelow} max={MAX_ROWS} onRun={(n) => { onInsertRecs(ctx.rid, true, n); closeCtx(); }} />
+        {ctx.fid ? <><div className="dmenu-d" />
+          <CountItem icon="arrowleft" text={BT.insLeft} max={MAX_COLS} onRun={(n) => { onInsertFields(ctx.fid!, false, n); closeCtx(); }} />
+          <CountItem icon="arrow" text={BT.insRight} max={MAX_COLS} onRun={(n) => { onInsertFields(ctx.fid!, true, n); closeCtx(); }} /></> : null}
+        <div className="dmenu-d" /></>}
+      <MenuItem icon="file" label={BT.openRec} onClick={() => { onOpen(ctx.rid); closeCtx(); }} />
+      {ro ? null : <MenuItem icon="trash" label={BT.delRec} crit onClick={() => { setDel(ctx.rid); closeCtx(); }} />}
+    </Popover> : null}
+    {del ? <Confirm title={BT.delRec} text={BT.delRecAsk} ok={BT.del} danger onOk={() => onDelete(del)} onClose={() => setDel(null)} /> : null}
     {pick && pickField && pickRec ? (pickField.type === 'attach'
       ? <AttachPop v={pickRec.v[pickField.id]} at={pick.at} ro={ro} onChange={(v) => onSet(pick.rid, pick.fid, v)} onClose={closePick} />
       : <Picker f={pickField} v={pickRec.v[pickField.id]} users={users} at={pick.at} onChange={(v) => onSet(pick.rid, pick.fid, v)} onClose={closePick} />) : null}
