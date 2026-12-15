@@ -1,14 +1,16 @@
 /**
  * 表格视图：@tanstack/react-table 9 负责列模型（表头、按行取格子），格子直接可编辑，行按滚动位置只画看得见的那一段（几千行也不卡）。
  * 筛选 / 排序 / 隐藏字段不交给 react-table，而是在 model.ts 里按视图算好再喂进来，这样五种视图共用同一套逻辑。
+ * 格子的操作照 Lark（2026-12-15）：点一下选中（放不下的内容原地展开成全文），再点一下 / 双击 / 回车 / 直接打字进入编辑，方向键挪动；
+ * 行高四档，高的几档里字换行；行号和第一列冻结在左边。
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { constructTable, createColumnHelper, tableFeatures, type Table } from '@tanstack/react-table';
 import { useSession } from '../shell/session';
 import { Confirm, Icon, cx } from '../shell/ui';
 import { AttachPop, ButtonCell, CellView, ImgChips, ImgView, MenuItem, Picker, Popover, ScanModal, Stars, pastedImages, uploadImgs } from './cells';
 import { BT } from './i18n';
-import { FT, clampW, dateInput, dateStore, imgsOf, isAuto, isChoice, isListType, isNumeric, isUserType, locOf, locSet, val, type Content, type Field, type FileVal, type Rec, type UserMap, type View } from './model';
+import { FT, ROW_H, clampW, dateInput, dateStore, imgsOf, isAuto, isChoice, isEmpty, isListType, isNumeric, isUserType, locOf, locSet, textOf, val, type Content, type Field, type FileVal, type Rec, type RowH, type UserMap, type View } from './model';
 
 const features = tableFeatures({});
 const helper = createColumnHelper<typeof features, Rec>();
@@ -39,7 +41,7 @@ const WIDTH: Record<Field['type'], number> = {
 };
 /** 带时间的日期要宽一点 */
 const widthOf = (f: Field) => (f.type === 'date' && f.time ? 170 : WIDTH[f.type]);
-const RH = 36, OVERSCAN = 12;
+const OVERSCAN = 12;
 /** 右键一次最多插入几行、几列 */
 const MAX_ROWS = 100, MAX_COLS = 20;
 
@@ -77,13 +79,102 @@ function CountItem({ icon, text, max, onRun }: { icon: string; text: readonly [s
   </div>;
 }
 
+type Pos = { rid: string; fid: string };
+/** 选中的格子展开看全文、多行输入框最多长到多高（再多就在里面滚） */
+const MAX_FULL = 320;
+/**
+ * 展开的全文、多行输入框往哪边长：格子下面到表格底边（「新增记录」那一行上面）够用就往下；不够、上面又更宽敞时往上。
+ * 返回方向和最多能有多高
+ */
+function roomFor(td: HTMLElement, box: HTMLElement): { up: boolean; max: number } {
+  const t = td.getBoundingClientRect(), b = box.getBoundingClientRect();
+  const head = box.querySelector('thead')?.getBoundingClientRect().height ?? 0, foot = box.querySelector('tfoot')?.getBoundingClientRect().height ?? 0;
+  const below = b.top + box.clientHeight - foot - t.top - 4, above = t.bottom - b.top - head - 4;
+  const up = below < 160 && above > below;
+  return { up, max: Math.max(t.height, Math.min(MAX_FULL, up ? above : below)) };
+}
+
+/**
+ * 选中的格子里内容放不下时，在原地展开成全文（照 Lark；用户 2026-12-15：「换行也没有，点击显示全文也没有」）：
+ * 宽度还是这一列的宽度，字换行，比格子高就盖住下面几行。放得下的格子只有选中的蓝框，不展开。
+ * sig 是内容和格子大小的摘要：变了重新量一次（不能每次渲染都量，量完要改状态）
+ */
+function FullCell({ box, sig, children }: { box: RefObject<HTMLDivElement | null>; sig: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ up: boolean; max: number } | null>(null);
+  useLayoutEffect(() => {
+    const td = ref.current?.parentElement, wrap = box.current; if (!td || !wrap) return;
+    // 一行的格子看宽度，多行的看高度；带小图的文本，字是里面那一层在裁
+    const clipped = [...td.querySelectorAll<HTMLElement>(':scope > .bs-cv, :scope > .bs-cv .bs-tx-t')].some((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
+    setAt(clipped ? roomFor(td, wrap) : null);
+  }, [box, sig]);
+  return <div ref={ref} className={cx('bs-full', at?.up && 'up')} hidden={!at} style={at ? { maxHeight: at.max } : undefined}>{at ? children : null}</div>;
+}
+
+type Box = HTMLTextAreaElement | HTMLInputElement;
+/**
+ * 格子里的输入框。选中一个能打字的格子时它就在了，只是看不见（ghost）：直接打字（包括输入法拼字）落在它里面，
+ * 这时才亮出来、进入编辑，打的字换掉原来的内容；回车、双击、再点一下进入编辑时带上原来的内容、光标在最后。
+ * 不能等看到按键再建输入框：输入法拼字的第一下会丢。
+ * 文本是多行的（textarea，跟着内容长高）：Enter 完成，Shift+Enter（或 Alt / Ctrl+Enter）换行；别的类型还是一行
+ */
+function CellEditor({ f, v, editing, box, pad, onStart, onCommit, onCancel, onTab, onImgs }: {
+  f: Field; v: unknown; editing: boolean; box: RefObject<HTMLDivElement | null>; pad?: number;
+  onStart: () => void; onCommit: (raw: string, changed: boolean) => void; onCancel: () => void; onTab: (back: boolean) => void; onImgs?: (files: File[]) => void }) {
+  const ref = useRef<Box | null>(null);
+  /** 是打字打出来的编辑（不带原来的内容）；first 是进入编辑时格子里原来的字，用来判断改没改 */
+  const typedIn = useRef(false), first = useRef('');
+  const area = f.type === 'text';
+  const fit = () => { const el = ref.current; if (!el || !area) return; el.style.height = 'auto'; el.style.height = el.scrollHeight + 4 + 'px'; };
+  useLayoutEffect(() => {
+    const el = ref.current; if (!el) return;
+    if (editing) {
+      first.current = f.type === 'date' ? dateInput(f, v) : f.type === 'location' ? (typeof v === 'string' ? v : locOf(v)?.addr ?? '') : v == null ? '' : String(v);
+      if (!typedIn.current) { el.value = first.current; try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* 数字、日期的输入框不能设光标位置 */ } }
+      if (area) { const td = el.parentElement, wrap = box.current; if (td && wrap) { const r = roomFor(td, wrap); el.classList.toggle('up', r.up); el.style.maxHeight = r.max + 'px'; } fit(); }
+    } else { el.value = ''; typedIn.current = false; el.style.height = ''; el.style.maxHeight = ''; el.classList.remove('up'); }
+    // 焦点在别处（比如筛选条件的输入框）时不抢：这一行可能只是因为筛选、滚动才重新画出来
+    const a = document.activeElement;
+    if (!a || a === document.body || box.current?.contains(a)) el.focus({ preventScroll: true });
+    // 只在进出编辑时做：值和字段变了不重来，不然正在打的字会被换掉
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing]);
+  const start = () => { if (!editing) { typedIn.current = true; onStart(); } };
+  const done = (el: Box) => onCommit(el.value, el.value !== first.current);
+  const key = (e: React.KeyboardEvent<Box>) => {
+    // 没在改：方向键、回车、删除交给表格；输入法拼字时的回车是选字，不是完成
+    if (!editing || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    const el = e.currentTarget;
+    if (e.key === 'Enter') {
+      if (area && e.shiftKey) return;
+      e.preventDefault();
+      if (area && (e.altKey || e.ctrlKey || e.metaKey)) { el.setRangeText('\n', el.selectionStart ?? el.value.length, el.selectionEnd ?? el.value.length, 'end'); fit(); return; }
+      done(el);
+    } else if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
+    else if (e.key === 'Tab') { e.preventDefault(); done(el); onTab(e.shiftKey); }
+  };
+  const paste = onImgs ? (e: React.ClipboardEvent<Box>) => { const files = pastedImages(e.clipboardData); if (files.length) { e.preventDefault(); onImgs(files); } } : undefined;
+  const cls = cx('bs-cellin', area && 'area', !editing && 'ghost'), style = pad && editing ? { paddingRight: pad } : undefined;
+  const input = () => { if (editing) fit(); else start(); };
+  const blur = (e: React.FocusEvent<Box>) => { if (editing) done(e.currentTarget); };
+  return area
+    ? <textarea ref={ref as RefObject<HTMLTextAreaElement>} className={cls} style={style} rows={1} title={editing ? BT.newlineTip : undefined} onInput={input} onCompositionStart={start} onBlur={blur} onKeyDown={key} onPaste={paste} />
+    : <input ref={ref as RefObject<HTMLInputElement>} className={cls} style={style} step="any" onInput={input} onCompositionStart={start} onBlur={blur} onKeyDown={key}
+      type={isNumeric(f.type) ? 'number' : f.type === 'date' ? (f.time ? 'datetime-local' : 'date') : f.type === 'phone' ? 'tel' : f.type === 'email' ? 'email' : 'text'} />;
+}
+
 export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, onDelImg, onOpen, onAdd, onFieldMenu, onAddField, onWidth, onInsertRecs, onInsertFields, onDelete }: GridProps) {
   const s = useSession();
   const columns = useMemo(() => helper.columns(fields.map((f) => helper.accessor((r: Rec) => val(f, r), { id: f.id, header: f.name }))), [fields]);
   // 只用 react-table 的列模型（列定义、表头分组、按行取格子），实例随列和数据重建；为什么不用 useTable 见 staticBindings 的注释
   const table = useMemo(() => constructTable({ features: { ...features, coreReactivityFeature: staticBindings() }, columns, data: recs, getRowId: (r) => r.id }), [columns, recs]);
   const byId = useMemo(() => new Map(c.fields.map((f) => [f.id, f])), [c.fields]);
-  const [edit, setEdit] = useState<{ rid: string; fid: string } | null>(null);
+  /**
+   * 选中的格子（蓝框；放不下的内容在原地展开）和正在改的格子。照 Lark：点一下是选中，再点一下、双击、回车或者直接打字才进入编辑；
+   * 正在改的一定是选中的那个。只读的人也能选中、看全文、复制
+   */
+  const [sel, setSel] = useState<Pos | null>(null);
+  const [edit, setEdit] = useState<Pos | null>(null);
   const [pick, setPick] = useState<{ rid: string; fid: string; at: { x: number; y: number } } | null>(null);
   /** 只能扫码录入的条码：点格子直接开摄像头 */
   const [scan, setScan] = useState<{ rid: string; fid: string } | null>(null);
@@ -99,6 +190,10 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
   const wrap = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0), [vh, setVh] = useState(600);
   const pendingBottom = useRef(false);
+  /** 行高：这个视图选的那一档（没选过是最矮的） */
+  const rh: RowH = view.rowH ?? 's', RH = ROW_H[rh].h;
+  /** 手指点的屏幕上不放那个看不见的输入框：它一拿到焦点就会把键盘弹出来；要改就再点一下 */
+  const touch = useMemo(() => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches, []);
 
   useLayoutEffect(() => {
     const el = wrap.current; if (!el) return;
@@ -109,6 +204,8 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
   useEffect(() => { if (pendingBottom.current && wrap.current) { pendingBottom.current = false; wrap.current.scrollTop = wrap.current.scrollHeight; } });
   // 只读、或者字段被删掉 / 换了类型时收起编辑状态
   useEffect(() => { if (ro) { setEdit(null); setPick(null); } }, [ro]);
+  // 选中的格子里没有输入框（选项、人员这类，或者只读）时焦点放在表格上，方向键、复制才收得到；弹出的面板关掉以后也放回来
+  useEffect(() => { if (!sel || pick || scan) return; const a = document.activeElement; if (!a || a === document.body) wrap.current?.focus({ preventScroll: true }); }, [sel, edit, pick, scan]);
 
   const rows = table.getRowModel().rows;
   const start = Math.max(0, Math.floor(scrollTop / RH) - OVERSCAN), end = Math.min(rows.length, Math.ceil((scrollTop + vh) / RH) + OVERSCAN);
@@ -135,7 +232,7 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
   /** 在一行上点右键：正在打字的输入框里留给浏览器自己的菜单（粘贴、拼写） */
   const rowMenu = (e: React.MouseEvent, rid: string, fid?: string) => {
     if ((e.target as Element | null)?.closest?.('.bs-cellin')) return;
-    e.preventDefault(); setEdit(null); setPick(null); setCtx({ rid, fid, at: { x: e.clientX, y: e.clientY } });
+    e.preventDefault(); setEdit(null); setPick(null); if (fid) setSel({ rid, fid }); setCtx({ rid, fid, at: { x: e.clientX, y: e.clientY } });
   };
   const closeCtx = useCallback(() => setCtx(null), []);
   const cols = fields.length + 2;
@@ -152,8 +249,13 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
     bump(-files.length);
     if (done.length) onAddImgs(rid, fid, done);
   };
-  const clickCell = (e: React.MouseEvent<HTMLTableCellElement>, rid: string, f: Field, v: unknown) => {
-    const r = e.currentTarget.getBoundingClientRect();
+  /** 能直接在格子里打字的类型 */
+  const typed = (f: Field) => !isAuto(f.type) && !isChoice(f.type) && !isListType(f.type) && !['user', 'check', 'rating', 'attach', 'button', 'sign'].includes(f.type) && !(f.type === 'barcode' && f.scan);
+  /**
+   * 「打开」一个格子：能打字的进入编辑，选项 / 人员 / 附件这类弹出面板（贴着格子的下沿），复选框直接切换。
+   * 点格子、选中以后按回车都走这里；r 是格子在窗口里的位置
+   */
+  const openCell = (rid: string, f: Field, v: unknown, r: DOMRect) => {
     // 附件只读时也能点开看、下载；评分的星星自己接点击；系统字段不能改
     if (f.type === 'attach') { if (ro && !(Array.isArray(v) && v.length)) return; setEdit(null); setPick({ rid, fid: f.id, at: { x: r.left, y: r.bottom + 2 } }); return; }
     // 签字要画板：打开这条记录的弹窗去签（只读时也能点开看是谁签的）
@@ -164,35 +266,112 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
     if (f.type === 'barcode' && f.scan) { setEdit(null); setPick(null); setScan({ rid, fid: f.id }); return; }
     setPick(null); setEdit({ rid, fid: f.id });
   };
-  /** 能直接在格子里打字的类型 */
-  const typed = (f: Field) => !isAuto(f.type) && !isChoice(f.type) && !isListType(f.type) && !['user', 'check', 'rating', 'attach', 'button', 'sign'].includes(f.type) && !(f.type === 'barcode' && f.scan);
-  const addRow = () => { const id = onAdd(); const f = fields.find((x) => x.type === 'text') ?? fields.find(typed); pendingBottom.current = true; if (f) setEdit({ rid: id, fid: f.id }); };
+  const clickCell = (e: React.MouseEvent<HTMLTableCellElement>, rid: string, f: Field, v: unknown) => {
+    // 点在正在打字的输入框里：只是放光标
+    if ((e.target as Element).closest('.bs-cellin')) return;
+    const same = sel?.rid === rid && sel.fid === f.id;
+    setSel({ rid, fid: f.id });
+    // 选项、人员、复选框这类一点就开（和原来一样）；能打字的先选中，已经选中的再点一下（或者双击）才进入编辑
+    if (ro || !typed(f)) { if (edit) setEdit(null); openCell(rid, f, v, e.currentTarget.getBoundingClientRect()); return; }
+    // 在展开的全文里拖着选了几个字：是要复制，不进入编辑
+    if (same && !window.getSelection()?.isCollapsed) return;
+    setPick(null);
+    if (same || e.detail > 1) setEdit({ rid, fid: f.id }); else if (edit) setEdit(null);
+  };
+  const addRow = () => { const id = onAdd(); const f = fields.find((x) => x.type === 'text') ?? fields.find(typed); pendingBottom.current = true; if (f) { setSel({ rid: id, fid: f.id }); setEdit({ rid: id, fid: f.id }); } };
+
+  /** 把第 r 行、第 c 个字段的格子滚进看得见的地方：上面让开表头，下面让开「新增记录」，左边让开冻结的行号和第一列 */
+  const reveal = (r: number, c: number) => {
+    const el = wrap.current; if (!el) return;
+    const head = el.querySelector('thead')?.getBoundingClientRect().height ?? 0, foot = el.querySelector('tfoot')?.getBoundingClientRect().height ?? 0;
+    const top = r * RH, bottom = top + RH + head + foot;
+    if (top < el.scrollTop) el.scrollTop = top; else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
+    if (c === 0) return;
+    const frozen = nw + (matchMedia('(max-width: 600px)').matches ? 0 : wOf(fields[0])), left = nw + fields.slice(0, c).reduce((x, f) => x + wOf(f), 0), right = left + wOf(fields[c]);
+    if (left - frozen < el.scrollLeft) el.scrollLeft = left - frozen; else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth;
+  };
+  /** 选中往旁边挪：dr、dc 是挪几行、几列，到边上就停住 */
+  const move = (dr: number, dc: number) => {
+    if (!sel) return;
+    const ri = rows.findIndex((x) => x.id === sel.rid), fi = fields.findIndex((x) => x.id === sel.fid); if (ri < 0 || fi < 0) return;
+    const r = Math.max(0, Math.min(rows.length - 1, ri + dr)), c = Math.max(0, Math.min(fields.length - 1, fi + dc));
+    setEdit(null); setPick(null); setSel({ rid: rows[r].id, fid: fields[c].id }); reveal(r, c);
+  };
+  /** 按键是不是给表格的：焦点在表格上，或者在选中格子那个看不见的输入框里（弹出的菜单、面板里的按键也会冒到这里，不算） */
+  const mine = (e: React.SyntheticEvent) => { const t = e.target as HTMLElement; return t === wrap.current || (wrap.current?.contains(t) && t.classList.contains('bs-cellin')); };
+  /** 选中了格子、没在改的时候：方向键和 Tab 挪动，回车 / F2 打开，Delete / Backspace 清空，Esc 取消选中。打字不在这里，落在看不见的输入框里 */
+  const onKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!sel || edit || pick || ctx || scan || img || del || !mine(e) || e.nativeEvent.isComposing) return;
+    const row = rows.find((x) => x.id === sel.rid), f = byId.get(sel.fid); if (!row || !f) return;
+    const far = e.ctrlKey || e.metaKey ? 1e6 : 1, v = val(f, row.original);
+    switch (e.key) {
+      case 'ArrowUp': move(-far, 0); break;
+      case 'ArrowDown': move(far, 0); break;
+      case 'ArrowLeft': move(0, -far); break;
+      case 'ArrowRight': move(0, far); break;
+      case 'Tab': move(0, e.shiftKey ? -1 : 1); break;
+      case 'Enter': case 'F2': { const td = wrap.current?.querySelector('td.sel'); if (td) openCell(row.id, f, v, td.getBoundingClientRect()); break; }
+      case 'Delete': case 'Backspace':
+        if (ro || isAuto(f.type) || isEmpty(v)) break;
+        if (typed(f)) commitText(row.id, f, '', v); else if (f.type === 'select' || f.type === 'user') onSet(row.id, f.id, ''); else if (f.type === 'multi') onSet(row.id, f.id, []); else if (f.type === 'check') onSet(row.id, f.id, false);
+        break;
+      case 'Escape': setSel(null); break;
+      default: return;
+    }
+    e.preventDefault();
+  };
+  /**
+   * 选中了格子按复制：复制这个格子显示的文字（在展开的全文里拖着选了字的，照浏览器的来）。
+   * 要挂在 document 上：焦点在表格上（不在输入框里）又没选中文字时，浏览器把复制事件发给 body，不经过表格
+   */
+  const copyText = useRef<() => string | null>(() => null);
+  copyText.current = () => {
+    const a = document.activeElement, row = sel && rows.find((x) => x.id === sel.rid), f = sel && byId.get(sel.fid);
+    if (!row || !f || edit || !(a === wrap.current || (wrap.current?.contains(a) && a?.classList.contains('bs-cellin'))) || !window.getSelection()?.isCollapsed) return null;
+    return textOf(f, val(f, row.original), users);
+  };
+  useEffect(() => {
+    const copy = (e: ClipboardEvent) => { const t = copyText.current(); if (t == null || !e.clipboardData) return; e.clipboardData.setData('text/plain', t); e.preventDefault(); };
+    document.addEventListener('copy', copy);
+    return () => document.removeEventListener('copy', copy);
+  }, []);
   const pickField = pick ? byId.get(pick.fid) : undefined, pickRec = pick ? recs.find((r) => r.id === pick.rid) : undefined;
   const closePick = useCallback(() => setPick(null), []);
   const imgRec = img ? recs.find((r) => r.id === img.rid) : undefined, imgField = img ? byId.get(img.fid) : undefined;
   const imgFiles = imgRec && imgField ? imgsOf(imgField, imgRec) : [];
 
-  return <div ref={wrap} className="bs-wrap" onScroll={onScroll}>
-    <table className={cx('bs-grid', !ro && 'editable')} style={{ width: total }}>
+  return <div ref={wrap} className="bs-wrap" tabIndex={0} onScroll={onScroll} onKeyDown={onKey}
+    // 点在格子以外（表头、空白处）取消选中；弹出的面板画在别处，但点击也会冒到这里，不算
+    onMouseDown={(e) => { const t = e.target as Element; if (wrap.current?.contains(t) && !t.closest('td.bs-cell')) setSel(null); }}>
+    <table className={cx('bs-grid', !ro && 'editable', rh !== 's' && 'tall', 'rh-' + rh)} style={{ width: total }}>
       <colgroup><col style={{ width: nw }} />{fields.map((f) => <col key={f.id} style={{ width: wOf(f) }} />)}<col /></colgroup>
-      <thead>{table.getHeaderGroups().map((g) => <tr key={g.id}><th className="bs-n">#</th>
-        {g.headers.map((h) => { const f = byId.get(h.column.id)!; const s = view.sort?.fid === f.id ? view.sort.dir : null; return <th key={h.id} title={`${f.name}（${FT[f.type][1]}）`} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onFieldMenu(f, { x: r.left, y: r.bottom + 2 }); }} onContextMenu={(e) => { e.preventDefault(); onFieldMenu(f, { x: e.clientX, y: e.clientY }); }}>
+      <thead>{table.getHeaderGroups().map((g) => <tr key={g.id}><th className="bs-n fz" style={{ left: 0 }}>#</th>
+        {g.headers.map((h, hi) => { const f = byId.get(h.column.id)!; const s = view.sort?.fid === f.id ? view.sort.dir : null; return <th key={h.id} className={hi === 0 ? 'fz' : undefined} style={hi === 0 ? { left: nw } : undefined} title={`${f.name}（${FT[f.type][1]}）`} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onFieldMenu(f, { x: r.left, y: r.bottom + 2 }); }} onContextMenu={(e) => { e.preventDefault(); onFieldMenu(f, { x: e.clientX, y: e.clientY }); }}>
           <span className="bs-th"><Icon name={FT[f.type][0]} /><b>{h.isPlaceholder ? null : String(h.column.columnDef.header ?? f.name)}</b>{s ? <Icon className="bs-sort" name={s === 'asc' ? 'up' : 'down'} /> : null}</span>
           <i className={cx('bs-rz', drag?.fid === f.id && 'on')} role="separator" aria-orientation="vertical" title={BT.resizeTip} onPointerDown={(e) => startResize(e, f)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); onWidth(f.id, null); }} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} /></th>; })}
         <th className="bs-addf">{ro ? null : <button type="button" className="btn ghost sm icon-only" onClick={onAddField} aria-label="添加字段" title="添加字段"><Icon name="plus" /></button>}</th></tr>)}</thead>
       <tbody>
         {start > 0 ? <tr aria-hidden="true"><td colSpan={cols} style={{ height: start * RH, padding: 0, border: 0 }} /></tr> : null}
         {rows.slice(start, end).map((row, i) => <tr key={row.id} className={cx('bs-row', ctx?.rid === row.id && 'ctx')}>
-          <td className="bs-n click" title="打开记录" onClick={() => onOpen(row.id)} onContextMenu={(e) => rowMenu(e, row.id)}>{start + i + 1}</td>
-          {row.getAllCells().map((cell) => { const f = byId.get(cell.column.id)!, v = cell.getValue(); const editing = edit && edit.rid === row.id && edit.fid === f.id;
+          <td className="bs-n click fz" style={{ left: 0 }} title={BT.openRec} onClick={() => onOpen(row.id)} onContextMenu={(e) => rowMenu(e, row.id)}>{start + i + 1}</td>
+          {row.getAllCells().map((cell, ci) => { const f = byId.get(cell.column.id)!, v = cell.getValue();
+            const selected = sel?.rid === row.id && sel.fid === f.id, editing = selected && edit?.rid === row.id && edit.fid === f.id;
+            // 输入框在不在：正在改的时候一定在；选中没在改时，能打字的格子里放一个看不见的（日期的输入框一打字就乱填，不放；手指点的屏幕也不放）
+            const boxed = selected && !ro && typed(f) && (editing || (f.type !== 'date' && !touch));
             // 文本格子里贴的图片：字后面跟小图；正在改字时小图浮在输入框右边（只是看得到，点不到，免得一点就把输入框收了）
             const imgs = f.type === 'text' ? imgsOf(f, row.original) : [], busy = f.type === 'text' ? sending[row.id + ':' + f.id] ?? 0 : 0, pics = imgs.length > 0 || busy > 0;
-            return <td key={cell.id} className={cx('bs-cell', isNumeric(f.type) && f.type !== 'rating' && f.type !== 'progress' && 'num', isAuto(f.type) && 'auto', editing && 'editing')} onClick={(e) => clickCell(e, row.id, f, v)} onContextMenu={(e) => rowMenu(e, row.id, f.id)}>
-              {editing ? <><input className="bs-cellin" autoFocus style={pics ? { paddingRight: 16 + Math.min(imgs.length, 3) * 28 + (imgs.length > 3 ? 24 : 0) + (busy ? 18 : 0) } : undefined}
-                onPaste={f.type === 'text' ? (e) => { const files = pastedImages(e.clipboardData); if (files.length) { e.preventDefault(); void pasteImgs(row.id, f.id, files); } } : undefined} type={isNumeric(f.type) ? 'number' : f.type === 'date' ? (f.time ? 'datetime-local' : 'date') : f.type === 'phone' ? 'tel' : f.type === 'email' ? 'email' : 'text'} step="any" defaultValue={f.type === 'date' ? dateInput(f, v) : f.type === 'location' ? (typeof v === 'string' ? v : locOf(v)?.addr ?? '') : v == null ? '' : String(v)}
-                onBlur={(e) => commitText(row.id, f, e.target.value, v)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitText(row.id, f, e.currentTarget.value, v); } else if (e.key === 'Escape') { e.preventDefault(); setEdit(null); } }} />{pics ? <span className="bs-cellimgs"><ImgChips files={imgs} busy={busy} /></span> : null}</>
-                : pics ? <span className="bs-tx"><span className="bs-tx-t"><CellView f={f} v={v} users={users} /></span><ImgChips files={imgs} busy={busy} onOpen={(at) => setImg({ rid: row.id, fid: f.id, at })} /></span>
-                : f.type === 'rating' && !ro ? <Stars v={v} onChange={(n) => onSet(row.id, f.id, n)} /> : f.type === 'button' ? <ButtonCell f={f} r={row.original} /> : <CellView f={f} v={v} users={users} />}
+            const body = pics ? <span className="bs-tx"><span className="bs-tx-t"><CellView f={f} v={v} users={users} /></span><ImgChips files={imgs} busy={busy} onOpen={(at) => setImg({ rid: row.id, fid: f.id, at })} /></span>
+              : f.type === 'rating' && !ro ? <Stars v={v} onChange={(n) => onSet(row.id, f.id, n)} /> : f.type === 'button' ? <ButtonCell f={f} r={row.original} /> : <CellView f={f} v={v} users={users} />;
+            return <td key={cell.id} className={cx('bs-cell', isNumeric(f.type) && f.type !== 'rating' && f.type !== 'progress' && 'num', isAuto(f.type) && 'auto', selected && 'sel', editing && 'editing', ci === 0 && 'fz')} style={ci === 0 ? { left: nw } : undefined}
+              onClick={(e) => clickCell(e, row.id, f, v)} onContextMenu={(e) => rowMenu(e, row.id, f.id)}>
+              <div className="bs-cv">{body}</div>
+              {boxed ? <CellEditor f={f} v={v} editing={editing} box={wrap} pad={pics ? 16 + Math.min(imgs.length, 3) * 28 + (imgs.length > 3 ? 24 : 0) + (busy ? 18 : 0) : undefined}
+                onStart={() => setEdit({ rid: row.id, fid: f.id })} onCommit={(raw, changed) => { if (changed) commitText(row.id, f, raw, v); else setEdit(null); }} onCancel={() => setEdit(null)} onTab={(back) => move(0, back ? -1 : 1)}
+                onImgs={f.type === 'text' ? (files) => void pasteImgs(row.id, f.id, files) : undefined} /> : null}
+              {editing && pics ? <span className="bs-cellimgs"><ImgChips files={imgs} busy={busy} /></span> : null}
+              {selected && !editing ? <FullCell box={wrap} sig={`${rh}|${wOf(f)}|${imgs.length}|${busy}|${typeof v === 'string' ? v : JSON.stringify(v ?? '')}`}>{body}</FullCell> : null}
+              {/* 第一列上的「打开记录」：鼠标移到这一行才出来（照 Lark）；行号也能点开 */}
+              {ci === 0 && !editing ? <button type="button" className="bs-open" title={BT.openRec} aria-label={BT.openRec} tabIndex={-1} onClick={(e) => { e.stopPropagation(); onOpen(row.id); }}><Icon name="expand" /></button> : null}
             </td>; })}
           <td />
         </tr>)}

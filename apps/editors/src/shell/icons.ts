@@ -59,6 +59,7 @@ check: '<path d="M3.5 8.5l3 3 6-7"/>', x: '<path d="M4 4l8 8M12 4l-8 8"/>', paus
     replyall: '<path d="M5.5 4.5L2.5 7.5l3 3M8.5 4L5 7.5 8.5 11M5 7.5h5a3.5 3.5 0 013.5 3.5v.5"/>', archive: '<rect x="2.5" y="3" width="11" height="3" rx="1"/><path d="M3.5 6v7h9V6M6.5 9h3"/>', unread: '<path d="M9.5 3.5h-7V11H4v2.5L7 11h6.5V7.5"/><circle cx="12.5" cy="3.8" r="1.6"/>',
     undo: '<path d="M6 3.5L2.5 7 6 10.5M2.5 7h7a4 4 0 010 8H6"/>', redo: '<path d="M10 3.5L13.5 7 10 10.5M13.5 7h-7a4 4 0 000 8h3.5"/>', italic: '<path d="M9.5 3h3M3.5 13h3M10 3l-4 10"/>', ol: '<path d="M6 4.5h7M6 8h7M6 11.5h7M2.5 3.5h1v2M2.5 7h1.5l-1.5 2h1.5M2.5 10.5h1.5v2h-1.5"/>',
     // 文档工具栏：行距（2026-11-25）、对齐、底纹（2026-10-27）
+    expand: '<path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"/>',
     lineheight: '<path d="M7.5 3.5h6M7.5 6.5h6M7.5 9.5h6M7.5 12.5h6M4 3v10M2.3 4.7L4 3l1.7 1.7M2.3 11.3L4 13l1.7-1.7"/>',
     alignleft: '<path d="M2.5 3.5h11M2.5 6.5h7M2.5 9.5h11M2.5 12.5h7"/>', aligncenter: '<path d="M2.5 3.5h11M4.5 6.5h7M2.5 9.5h11M4.5 12.5h7"/>',
     alignright: '<path d="M2.5 3.5h11M6.5 6.5h7M2.5 9.5h11M6.5 12.5h7"/>', alignjustify: '<path d="M2.5 3.5h11M2.5 6.5h11M2.5 9.5h11M2.5 12.5h11"/>',

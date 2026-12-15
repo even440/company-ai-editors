@@ -334,4 +334,17 @@ t('文本里贴的图片：读、改、筛选、换类型、合并', () => {
   const merged = merge3(base, mine, theirs).records[0];
   assert.deepEqual(merged.imgs.b.map((x) => x.id).sort(), ['mine', 'p1', 'theirs']); assert.equal(merged.v.a, '对方改了名称');
 });
+
+/* ---- 表格视图的行高、多行文本（2026-12-15） ---- */
+t('视图的行高只认三档、最矮的不存；带换行的文本原样存着，存取一遍还在', () => {
+  const raw = { fields: [{ id: 'a', name: '说明', type: 'text' }], records: [{ id: 'r1', v: { a: '第一行\n第二行' } }],
+    views: [{ id: 'v1', name: '表格', type: 'grid', rowH: 'l' }, { id: 'v2', name: '表格 2', type: 'grid', rowH: 's' }, { id: 'v3', name: '表格 3', type: 'grid', rowH: 'huge' }] };
+  const c = M.normalize(raw);
+  assert.deepEqual(c.views.map((v) => v.rowH), ['l', undefined, undefined]); assert.equal('rowH' in c.views[1], false);
+  // 每一档的高度要放得下它那几行字（一行 20，上下各 8），不然虚拟滚动按行高算的位置对不上
+  assert.deepEqual(M.ROW_HS, ['s', 'm', 'l', 'x']); for (const k of M.ROW_HS) assert.equal(M.ROW_H[k].h, M.ROW_H[k].lines * 20 + 16);
+  const again = B.normalizeBook(JSON.parse(JSON.stringify(B.serialize(B.normalizeBook(raw))))).tables[0];
+  assert.equal(again.views[0].rowH, 'l'); assert.equal(again.records[0].v.a, '第一行\n第二行');
+  assert.equal(M.textOf(c.fields[0], c.records[0].v.a, users), '第一行\n第二行');
+});
 console.log(process.exitCode ? '有失败' : `全部通过（${n} 组）`);

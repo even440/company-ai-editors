@@ -21,7 +21,7 @@ import './style.css';
 type ModalState = null | { kind: 'rec'; rid: string } | { kind: 'field'; field?: M.Field; at?: number } | { kind: 'fields' } | { kind: 'view'; view?: M.View } | { kind: 'delView'; view: M.View } | { kind: 'delField'; field: M.Field }
   | { kind: 'table'; table?: B.Table } | { kind: 'delTable'; table: B.Table };
 type Pt = { x: number; y: number };
-type MenuState = null | { kind: 'field'; f: M.Field; at: Pt } | { kind: 'view'; v: M.View; at: Pt } | { kind: 'table'; t: B.Table; at: Pt };
+type MenuState = null | { kind: 'field'; f: M.Field; at: Pt } | { kind: 'view'; v: M.View; at: Pt } | { kind: 'table'; t: B.Table; at: Pt } | { kind: 'rowh'; at: Pt };
 const stripHtml = (h: string) => { const d = document.createElement('div'); d.innerHTML = h; return d.textContent ?? ''; };
 
 export function BaseEditor({ session: s }: { session: Session }) {
@@ -73,8 +73,9 @@ export function BaseEditor({ session: s }: { session: Session }) {
     s.live({
       snapshot: () => ({ content: B.serialize(ref.current), plain: B.plainOfBook(ref.current, usersRef.current) }),
       apply: (c) => { const next = B.recompute(B.normalizeBook(c), usersRef.current); ref.current = next; setBook(next); },
-      // 表格里正打开着一个格子的输入框：等它收起来（换内容时行可能按排序、筛选挪位置）
-      busy: () => !!document.activeElement?.classList.contains('bs-cellin'),
+      // 表格里正打开着一个格子的输入框：等它收起来（换内容时行可能按排序、筛选挪位置）。
+      // 只是选中格子时焦点在那个看不见的输入框（.ghost）里，那不算，不然只要选着一个格子别人的改动就一直进不来
+      busy: () => { const a = document.activeElement; return !!a?.classList.contains('bs-cellin') && !a.classList.contains('ghost'); },
     });
   }, [s]);
 
@@ -347,6 +348,8 @@ export function BaseEditor({ session: s }: { session: Session }) {
       {sortSelect}
       {view.type === 'kanban' ? <label className="row nowrap tt" title="分组"><Icon name="group" /><select className="select" aria-label="分组字段" value={M.isChoice(M.fld(content, view.group)?.type) ? view.group : selectFields[0]?.id ?? ''} onChange={(e) => patchView(view.id, { group: e.target.value })}>{selectFields.length ? selectFields.map((f) => <option key={f.id} value={f.id}>{f.name}</option>) : <option value="">没有单选字段</option>}</select></label> : null}
       <TT icon="list" label="字段" onClick={() => setModal({ kind: 'fields' })} />
+      {/* 行高（照 Lark 的四档）：只有表格视图有；只读的人也能调，只是不保存 */}
+      {view.type === 'grid' ? <span className="bs-rowh" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ kind: 'rowh', at: { x: r.left, y: r.bottom + 2 } }); }}><TT icon="lineheight" label={BT.rowH} on={!!view.rowH} title={`${BT.rowH}：${BT.rowHs[view.rowH ?? 's']}`} /></span> : null}
     </Toolbar>
     {filterOn ? <FilterBar key={content.id + view.id} c={content} users={users} filters={view.filters ?? []} onChange={(filters) => patchView(view.id, { filters })} /> : null}
     <div className={cx('ed-body', view.type === 'grid' && 'fill')}>{body}{busy ? <div className="bs-busy"><span className="spin" role="status" /><span>{busy}</span></div> : null}</div>
@@ -368,6 +371,9 @@ export function BaseEditor({ session: s }: { session: Session }) {
       <div className="dmenu-l">{menu.v.name} · {M.VT[menu.v.type][1]}</div>
       <MenuItem icon="pen" label="重命名" onClick={() => { setModal({ kind: 'view', view: menu.v }); closeMenu(); }} />
       <MenuItem icon="trash" label="删除视图" crit onClick={() => { if (content.views.length <= 1) toast('至少保留一个视图'); else setModal({ kind: 'delView', view: menu.v }); closeMenu(); }} />
+    </Popover> : null}
+    {menu?.kind === 'rowh' ? <Popover at={menu.at} onClose={closeMenu}>
+      {M.ROW_HS.map((k) => <MenuItem key={k} icon="lineheight" label={BT.rowHs[k]} on={(view.rowH ?? 's') === k} onClick={() => { patchView(view.id, { rowH: k === 's' ? undefined : k }); closeMenu(); }} />)}
     </Popover> : null}
     {menu?.kind === 'table' ? <Popover at={menu.at} onClose={closeMenu}>
       <div className="dmenu-l">{menu.t.name}</div>
