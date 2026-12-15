@@ -178,14 +178,17 @@ export function ImgView({ files, at, onAt, onRemove, onClose }: { files: FileVal
     </div>
   </Modal>;
 }
-/** 记录弹窗、表单里的文本：输入框里能直接粘贴图片，旁边的按钮选图片文件（手机上没法粘贴截图）；贴上的排在下面，点开看大图 */
+/** 记录弹窗、表单里的文本：多行的输入框，里面能直接粘贴图片，旁边的按钮选图片文件（手机上没法粘贴截图）；贴上的排在下面，点开看大图 */
 function TextInput({ id, v, onChange, disabled, autoFocus, imgs }: { id?: string; v: unknown; onChange: (v: unknown) => void; disabled?: boolean; autoFocus?: boolean; imgs: TextImgs }) {
   const s = useSession(), url = useAssetUrl(), pick = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(0), [view, setView] = useState<number | null>(null);
   const send = async (files: File[]) => { if (!files.length) return; setBusy((k) => k + files.length); const done = await uploadImgs(s, files); setBusy((k) => k - files.length); if (done.length) imgs.add(done); };
+  // 文本能有好几行（表格里 Shift+Enter 换的行在这里也要看得到、改得了）：输入框跟着内容长高，太长了在里面滚
+  const box = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => { const el = box.current; if (!el) return; el.style.height = 'auto'; el.style.height = el.scrollHeight + 2 + 'px'; }, [v]);
   return <div className="bs-txf">
     <div className="row nowrap bs-affix">
-      <input id={id} className="input" type="text" value={v == null ? '' : String(v)} disabled={disabled} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)}
+      <textarea ref={box} id={id} className="input bs-txa" rows={1} value={v == null ? '' : String(v)} disabled={disabled} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)}
         onPaste={(e) => { const files = pastedImages(e.clipboardData); if (files.length) { e.preventDefault(); void send(files); } }} />
       {disabled ? null : <><input ref={pick} type="file" accept="image/*" multiple hidden onChange={(e) => { const files = Array.from(e.target.files ?? []); e.target.value = ''; void send(files); }} />
         <button type="button" className="btn sm icon-only" onClick={() => pick.current?.click()} aria-label={BT.addImg} title={BT.addImg}><Icon name="image" /></button></>}

@@ -11,19 +11,19 @@
 .bs-th { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .bs-th b { font-weight: inherit; overflow: hidden; text-overflow: ellipsis; }
 .bs-th .bs-sort { margin-left: auto; color: var(--accent); flex: none; }
-.bs-grid tbody tr.bs-row { height: 36px; }
-.bs-grid td { padding: 0 12px; height: 36px; position: relative; }
+.bs-grid tbody tr.bs-row { height: var(--bs-rh, 36px); }
+.bs-grid td { padding: 0 12px; height: var(--bs-rh, 36px); position: relative; }
 .bs-grid td.bs-n, .bs-grid th.bs-n { padding-left: 4px; padding-right: 4px; width: auto; }
 .bs-grid td.bs-n.click { cursor: pointer; }
 .bs-grid td.bs-n.click:hover { background: var(--accent-soft); color: var(--accent); }
 .bs-grid.editable td.bs-cell { cursor: cell; }
 .bs-grid.editable td.bs-cell:hover { box-shadow: inset 0 0 0 1px var(--line-2); }
 .bs-grid td.editing { padding: 0; overflow: visible; }
-.bs-cellin { position: absolute; inset: 0; width: 100%; height: 100%; border: 2px solid var(--accent-btn); border-radius: 0; padding: 0 10px; background: var(--surface); color: var(--ink); font: inherit; outline: 0; z-index: 2; }
+.bs-cellin { position: absolute; inset: 0; width: 100%; height: 100%; border: 2px solid var(--accent-btn); border-radius: 0; padding: 0 10px; background: var(--surface); color: var(--ink); font: inherit; outline: 0; z-index: 3; }
 .bs-grid td.num .bs-cellin { text-align: right; }
 /* 「新增记录」贴在滚动区域的底边（2026-12-10）。合并边框的表格里贴住的格子不带边框，上面那条线用阴影画；
    格子本身不能裁剪，不然里面的按钮没法在横向滚动时留在左边 */
-.bs-grid tfoot .bs-addrow td { position: sticky; bottom: 0; z-index: 1; border: 0; background: var(--surface); box-shadow: inset 0 1px 0 var(--line), inset 0 -1px 0 var(--line); overflow: visible; max-width: none; height: 40px; padding: 0; }
+.bs-grid tfoot .bs-addrow td { position: sticky; bottom: 0; z-index: 6; border: 0; background: var(--surface); box-shadow: inset 0 1px 0 var(--line), inset 0 -1px 0 var(--line); overflow: visible; max-width: none; height: 40px; padding: 0; }
 .bs-grid tfoot .bs-addrow .btn { position: sticky; left: 8px; }
 /* 表格比窗口窄时，多出来的地方都给最后那一列（加字段的按钮），字段的列就是设的宽度，拖竖线时拖多少变多少 */
 .bs-grid th.bs-addf { width: auto; }
@@ -121,6 +121,8 @@
 .bs-cellimgs { position: absolute; right: 8px; top: 0; bottom: 0; z-index: 3; display: flex; align-items: center; pointer-events: none; }
 /* 记录弹窗、表单里的文本：输入框 + 选图片的按钮，贴上的图片排在下面 */
 .bs-txf { display: flex; flex-direction: column; gap: 8px; align-self: stretch; min-width: 0; }
+/* 多行的文本输入框：最矮和一行的输入框一样高，跟着内容长（高度在代码里设），最多 240 */
+.bs-txf textarea.bs-txa { height: auto; min-height: 36px; max-height: 240px; padding: 7px 10px; resize: none; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 20px; }
 .bs-txf-imgs { display: flex; flex-wrap: wrap; gap: 8px; }
 .bs-txf-img { position: relative; width: 64px; height: 64px; border-radius: 8px; background: var(--chip-bg); display: grid; place-items: center; }
 .bs-txf-img > button:first-child { padding: 0; border: 0; background: none; width: 100%; height: 100%; cursor: zoom-in; border-radius: 8px; overflow: hidden; display: block; }
@@ -214,4 +216,64 @@
   .bs-day { min-height: 56px; padding: 2px; }
   .bs-ev { padding: 1px 4px; font-size: 11px; }
   .bs-form { margin: 12px; padding: 16px; }
+}
+/*
+ * 表格视图照 Lark 补的（2026-12-15，用户：「换行也没有，点击显示全文也没有，这个表格参考 lark 优化一遍」）：
+ * 选中的蓝框和原地展开的全文、多行输入框、行高四档（高的几档里字换行）、冻结行号和第一列、第一列上的「打开记录」。
+ */
+/* 边框改成分开画（每格只画右边和下边）：合并边框的表格里，贴住不动的格子（表头、冻结的列）滚起来边框会留在原地 */
+.bs-wrap > .bs-grid { border-collapse: separate; border-spacing: 0; }
+.bs-wrap > .bs-grid th, .bs-wrap > .bs-grid td { border-width: 0 1px 1px 0; }
+.bs-wrap:focus { outline: 0; }
+/* 叠放：展开的全文和输入框 3 < 冻结的列 4 < 冻结的列里选中的那格 5（它展开时要盖住下面几行冻结的格子）< 表头和「新增记录」6 < 表头里冻结的两格 7 */
+.bs-wrap > .bs-grid th { z-index: 6; }
+.bs-grid .fz { position: sticky; }
+.bs-grid td.fz { z-index: 4; background: var(--surface); }
+.bs-grid td.fz.sel { z-index: 5; }
+.bs-grid th.fz { z-index: 7; }
+.bs-grid td.bs-cell.fz, .bs-grid th.fz:not(.bs-n) { border-right-color: var(--line-2); }
+.bs-grid td.bs-n.click.fz:hover { background: var(--accent-soft); }
+.bs-grid tr.bs-row.ctx td.fz { background: var(--accent-soft); }
+/* 格子里的内容包一层：一行的时候放不下用省略号；选中以后看它被裁了没有，裁了才展开 */
+.bs-cv { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bs-grid td.sel { overflow: visible; box-shadow: inset 0 0 0 2px var(--accent-btn); }
+.bs-grid.editable td.bs-cell.sel:hover { box-shadow: inset 0 0 0 2px var(--accent-btn); }
+/* 展开的全文：宽度还是这一列，往下长（下面不够时 .up 往上长），太长在里面滚；能拖着选字复制 */
+.bs-full { position: absolute; left: 0; top: 0; width: 100%; min-height: 100%; overflow: auto; z-index: 3; padding: 6px 10px; border: 2px solid var(--accent-btn); background: var(--surface); color: var(--ink);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .14); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 20px; text-align: left; user-select: text; cursor: text; }
+.bs-full.up { top: auto; bottom: 0; }
+.bs-full .bs-multi { flex-wrap: wrap; row-gap: 4px; }
+.bs-full .bs-tx { flex-wrap: wrap; align-items: flex-start; }
+.bs-full .bs-tx-t { overflow: visible; }
+.bs-full .bs-loc, .bs-full .bs-user { white-space: normal; }
+/* 多行输入框：跟着内容长高（高度在代码里设），最矮是格子那么高 */
+textarea.bs-cellin.area { inset: 0 auto auto 0; min-height: 100%; resize: none; overflow: auto; padding: 6px 10px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; box-shadow: 0 6px 18px rgba(0, 0, 0, .14); display: block; }
+textarea.bs-cellin.area.up { inset: auto auto 0 0; }
+/* 选中没在改时那个看不见的输入框：占着位置等打字（输入法的候选框跟着它），不挡鼠标 */
+.bs-cellin.ghost { opacity: 0; pointer-events: none; box-shadow: none !important; }
+/* 行高：中、高、超高。格子里的字靠上、换行，最多显示 2 / 4 / 6 行（一行 20 像素，上下各 8） */
+.bs-grid.rh-m { --bs-rh: 56px; --bs-lines: 2; }
+.bs-grid.rh-l { --bs-rh: 96px; --bs-lines: 4; }
+.bs-grid.rh-x { --bs-rh: 136px; --bs-lines: 6; }
+/* 下面少留 1 像素给格子自己的下边框：不然字占满几行的那一行会比设的行高多出 1 像素，按行高算的滚动位置就对不上了 */
+.bs-grid.tall td.bs-cell { vertical-align: top; padding: 8px 12px 7px; white-space: normal; }
+.bs-grid.tall td.bs-n { vertical-align: top; padding-top: 8px; line-height: 20px; }
+.bs-grid.tall .bs-cv { line-height: 20px; max-height: calc(var(--bs-lines) * 20px); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--bs-lines); }
+.bs-grid.tall .bs-cv .bs-multi { flex-wrap: wrap; row-gap: 4px; }
+.bs-grid.tall .bs-cv .chip { height: 20px; }
+.bs-grid.tall .bs-cv .bs-tx { align-items: flex-start; }
+.bs-grid.tall .bs-cv .bs-tx-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--bs-lines); max-height: calc(var(--bs-lines) * 20px); }
+/* 高的行里，一行的输入框（数字、日期这些）不撑满整格，和字一样靠上 */
+.bs-grid.tall input.bs-cellin { bottom: auto; height: 36px; }
+/* 第一列上的「打开记录」：鼠标移到这一行才出来 */
+.bs-open { position: absolute; right: 4px; top: 6px; width: 24px; height: 24px; padding: 0; border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); color: var(--ink-2); display: none; place-items: center; cursor: pointer; z-index: 2; }
+.bs-open .ic { width: 14px; height: 14px; }
+.bs-open:hover { color: var(--accent); border-color: var(--accent-btn); }
+.bs-grid tr.bs-row:hover .bs-open { display: grid; }
+.bs-rowh { display: inline-flex; }
+@media (hover: none) { .bs-open { display: none !important; } }
+/* 手机宽度：不冻结（行号加第一列就占掉大半个屏幕） */
+@media (max-width: 600px) {
+  .bs-grid td.fz { position: relative; left: auto !important; z-index: auto; }
+  .bs-grid th.fz { left: auto !important; z-index: 6; }
 }

@@ -98,7 +98,16 @@ export interface View {
   hidden?: string[];
   /** 表格视图里拖过的列宽（像素），按字段编号放；没拖过的字段按类型用默认宽度（2026-12-10） */
   widths?: Record<string, number>;
+  /** 表格视图的行高（2026-12-15，照 Lark 的四档）；最矮的那档不存 */
+  rowH?: Exclude<RowH, 's'>;
 }
+/**
+ * 表格视图的行高：低、中、高、超高。h 是一行多高（像素），lines 是格子里最多显示几行字（一行字 20 像素，上下各留 8）。
+ * 最矮的一档还是原来的 36，一行字、放不下的用省略号
+ */
+export type RowH = 's' | 'm' | 'l' | 'x';
+export const ROW_H: Record<RowH, { h: number; lines: number }> = { s: { h: 36, lines: 1 }, m: { h: 56, lines: 2 }, l: { h: 96, lines: 4 }, x: { h: 136, lines: 6 } };
+export const ROW_HS = Object.keys(ROW_H) as RowH[];
 /** 列宽能拖到的范围 */
 export const MIN_W = 60, MAX_W = 800;
 export const clampW = (w: number) => Math.max(MIN_W, Math.min(MAX_W, Math.round(w)));
@@ -246,6 +255,7 @@ export function normalize(raw: unknown): Content {
     sort: isObj(v.sort) && typeof v.sort.fid === 'string' ? { fid: v.sort.fid, dir: v.sort.dir === 'desc' ? 'desc' : 'asc' } : null,
     hidden: Array.isArray(v.hidden) ? v.hidden.map(String) : undefined,
     ...widthsIn(v.widths),
+    ...(v.rowH === 'm' || v.rowH === 'l' || v.rowH === 'x' ? { rowH: v.rowH } : {}),
   }));
   if (!views.length) views.push({ id: 'v1', name: '表格视图', type: 'grid' });
   return { fields, records, views };

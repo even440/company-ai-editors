@@ -64,6 +64,8 @@ const zh = {
   /* 表格视图：拖列宽、右键菜单（2026-12-10）。带数量的那几项是 [数量前的字, 数量后的字] */
   resizeTip: '拖动调整列宽，双击恢复默认宽度', insCount: '数量',
   insAbove: ['向上插入', '行'] as readonly [string, string], insBelow: ['向下插入', '行'] as readonly [string, string], insLeft: ['向左插入', '列'] as readonly [string, string], insRight: ['向右插入', '列'] as readonly [string, string],
+  /* 表格视图照 Lark 补的（2026-12-15）：行高、换行提示 */
+  rowH: '行高', rowHs: { s: '低', m: '中', l: '高', x: '超高' } as Record<'s' | 'm' | 'l' | 'x', string>, newlineTip: 'Enter 完成，Shift+Enter 换行',
   openRec: '打开记录', delRec: '删除记录', delRecAsk: '删除后不能恢复，确定删除这条记录？', del: '删除', fieldN: (n: number) => `字段 ${n}`,
   insHidden: (n: number) => `已插入 ${n} 行。它们不符合这个视图的筛选条件，现在看不到`, insSorted: (n: number, name: string) => `已插入 ${n} 行。这个视图按「${name}」排序，新的行排在排序决定的位置`,
 };
@@ -126,6 +128,7 @@ const en: BaseText = {
   noteOther: 'Lark roles and permissions, automations and dashboards aren’t imported',
   resizeTip: 'Drag to resize the column; double-click to reset', insCount: 'How many',
   insAbove: ['Insert', 'rows above'], insBelow: ['Insert', 'rows below'], insLeft: ['Insert', 'columns left'], insRight: ['Insert', 'columns right'],
+  rowH: 'Row height', rowHs: { s: 'Short', m: 'Medium', l: 'Tall', x: 'Extra tall' }, newlineTip: 'Enter to finish, Shift+Enter for a new line',
   openRec: 'Open record', delRec: 'Delete record', delRecAsk: 'This can’t be undone. Delete this record?', del: 'Delete', fieldN: (n) => `Field ${n}`,
   insHidden: (n) => `Inserted ${n} row(s). They don’t match this view’s filters, so they’re hidden for now`, insSorted: (n, name) => `Inserted ${n} row(s). This view is sorted by “${name}”, so the new rows appear where the sort puts them`,
 };
@@ -187,6 +190,7 @@ const pt: BaseText = {
   noteOther: 'Funções e permissões, automações e painéis do Lark não são importados',
   resizeTip: 'Arraste para ajustar a largura; clique duas vezes para voltar ao padrão', insCount: 'Quantidade',
   insAbove: ['Inserir', 'linhas acima'], insBelow: ['Inserir', 'linhas abaixo'], insLeft: ['Inserir', 'colunas à esquerda'], insRight: ['Inserir', 'colunas à direita'],
+  rowH: 'Altura da linha', rowHs: { s: 'Baixa', m: 'Média', l: 'Alta', x: 'Extra alta' }, newlineTip: 'Enter para concluir, Shift+Enter para nova linha',
   openRec: 'Abrir registro', delRec: 'Excluir registro', delRecAsk: 'Não dá para desfazer. Excluir este registro?', del: 'Excluir', fieldN: (n) => `Campo ${n}`,
   insHidden: (n) => `${n} linha(s) inserida(s). Elas não atendem aos filtros desta visualização e por isso não aparecem agora`, insSorted: (n, name) => `${n} linha(s) inserida(s). Esta visualização está ordenada por “${name}”; as novas linhas ficam onde a ordenação colocar`,
 };
@@ -248,6 +252,7 @@ const ja: BaseText = {
   noteOther: 'Lark の権限ロール、自動化、ダッシュボードはインポートの対象外です',
   resizeTip: 'ドラッグで列幅を変更、ダブルクリックで既定の幅に戻す', insCount: '数',
   insAbove: ['上に', '行挿入'], insBelow: ['下に', '行挿入'], insLeft: ['左に', '列挿入'], insRight: ['右に', '列挿入'],
+  rowH: '行の高さ', rowHs: { s: '低', m: '中', l: '高', x: '特大' }, newlineTip: 'Enter で確定、Shift+Enter で改行',
   openRec: 'レコードを開く', delRec: 'レコードを削除', delRecAsk: '削除すると元に戻せません。このレコードを削除しますか？', del: '削除', fieldN: (n) => `フィールド ${n}`,
   insHidden: (n) => `${n} 行を挿入しました。このビューのフィルター条件に合わないため、今は表示されません`, insSorted: (n, name) => `${n} 行を挿入しました。このビューは「${name}」で並べ替えているため、新しい行は並べ替えどおりの位置に表示されます`,
 };
@@ -309,6 +314,7 @@ const ko: BaseText = {
   noteOther: 'Lark의 권한 역할, 자동화, 대시보드는 가져오지 않습니다',
   resizeTip: '드래그해서 열 너비 조정, 두 번 클릭하면 기본 너비로', insCount: '개수',
   insAbove: ['위에', '행 삽입'], insBelow: ['아래에', '행 삽입'], insLeft: ['왼쪽에', '열 삽입'], insRight: ['오른쪽에', '열 삽입'],
+  rowH: '행 높이', rowHs: { s: '낮게', m: '보통', l: '높게', x: '아주 높게' }, newlineTip: 'Enter로 완료, Shift+Enter로 줄바꿈',
   openRec: '레코드 열기', delRec: '레코드 삭제', delRecAsk: '삭제하면 되돌릴 수 없습니다. 이 레코드를 삭제할까요?', del: '삭제', fieldN: (n) => `필드 ${n}`,
   insHidden: (n) => `${n}개 행을 삽입했습니다. 이 보기의 필터 조건에 맞지 않아 지금은 보이지 않습니다`, insSorted: (n, name) => `${n}개 행을 삽입했습니다. 이 보기는 「${name}」 기준으로 정렬되어 있어 새 행은 정렬된 위치에 나타납니다`,
 };
