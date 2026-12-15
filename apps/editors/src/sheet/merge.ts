@@ -7,6 +7,7 @@
  */
 import { HorizontalAlign, IUniverInstanceService, ObjectMatrix, UniverInstanceType, VerticalAlign, type FUniver, type ICellData, type IRange, type IStyleData, type Univer, type Workbook } from '@univerjs/presets';
 import { AddWorksheetMergeAllCommand, AddWorksheetMergeCommand, AddWorksheetMergeHorizontalCommand, AddWorksheetMergeVerticalCommand, RemoveWorksheetMergeCommand, SetRangeValuesMutation, SetRangeValuesUndoMutationFactory, SheetInterceptorService, type ISetRangeValuesMutationParams } from '@univerjs/preset-sheets-core';
+import { T } from './i18n';
 
 const NOTHING = { redos: [], undos: [] };
 
@@ -48,7 +49,7 @@ export function centerOnMerge(univer: Univer): { dispose(): void } {
 export function mergeInContextMenu(api: FUniver): void {
   try {
     const item = (key: string, icon: string, action: string) => api.createMenu({ id: 'cai.merge.' + key, title: 'sheets-ui.merge.' + key, icon, action });
-    api.createSubmenu({ id: 'cai.merge', title: '合并单元格', icon: 'MergeAllIcon' })
+    api.createSubmenu({ id: 'cai.merge', title: T.merge, icon: 'MergeAllIcon' })
       .addSubmenu(item('all', 'MergeAllIcon', AddWorksheetMergeAllCommand.id))
       .addSubmenu(item('vertical', 'VerticalIntegrationIcon', AddWorksheetMergeVerticalCommand.id))
       .addSubmenu(item('horizontal', 'HorizontalMergeIcon', AddWorksheetMergeHorizontalCommand.id))

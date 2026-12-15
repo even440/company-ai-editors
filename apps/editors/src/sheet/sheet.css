@@ -26,3 +26,17 @@ html[data-theme="dark"] .sh-univer { background: var(--surface); color-scheme: d
 /* 只读提示条右边的「评论」按钮（只读时 Univer 的右键菜单不出来） */
 .sh-ro .btn.sm { margin-left: auto; height: 26px; padding: 0 10px; flex: none; }
 .sh-ro .btn.sm .ic { width: 14px; height: 14px; }
+
+/* 「数据」里几个工具的弹窗：删除重复项、分列 */
+.sh-tool-hint { color: var(--ink-3); font-size: 13px; line-height: 1.6; margin: 0 0 12px; }
+.sh-tool-l { font-weight: 600; font-size: 13px; margin: 14px 0 6px; }
+.sh-check { display: flex; align-items: center; gap: 8px; min-height: 30px; font-size: 13.5px; cursor: pointer; }
+.sh-check input { width: 15px; height: 15px; flex: none; accent-color: var(--accent); }
+.sh-check span, .sh-check b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-tool-cols { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; }
+.sh-tool-n { margin: 12px 0 0; font-size: 13px; color: var(--ink-3); }
+.sh-tool-n.on { color: var(--accent); font-weight: 600; }
+.sh-tool-seps { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.sh-tool-prev { overflow: auto; border: 1px solid var(--line); border-radius: 8px; max-height: 200px; }
+.sh-tool-prev table { border-collapse: collapse; font-size: 13px; }
+.sh-tool-prev td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 5px 10px; white-space: nowrap; min-width: 60px; height: 30px; }

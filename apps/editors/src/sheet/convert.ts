@@ -2,8 +2,11 @@
  * 表格内容的转换：Univer 的 IWorkbookData 和 SheetJS 工作簿互转、纯文本、空工作簿。
  * 不依赖 Univer 的运行时实例，导入导出和搜索文本都在这里，组件只负责把它们接到会话上。
  */
-import { CellValueType, HorizontalAlign, LocaleType, VerticalAlign, type ICellData, type IObjectMatrixPrimitiveType, type IStyleData, type IWorkbookData, type IWorksheetData } from '@univerjs/presets';
+import { CellValueType, CustomRangeType, HorizontalAlign, LocaleType, VerticalAlign, type ICellData, type IObjectMatrixPrimitiveType, type IStyleData, type IWorkbookData, type IWorksheetData } from '@univerjs/presets';
 import * as XLSX from 'xlsx';
+import { CONDITIONAL, FILTER, NOTE, VALIDATION } from './resources';
+import { styledXlsx, type Extras, type Run } from './xlsx';
+import { unesc } from './xml';
 
 /** 保存的内容里 appVersion 要有值，Univer 保存时会换成它自己的版本号 */
 const APP_VERSION = '1.0.3';
@@ -128,8 +131,31 @@ function cellFromSheetJS(cell: XLSX.CellObject): ICellData | null {
   return d;
 }
 
-/** SheetJS 解析出来的工作簿变成 Univer 的内容：格子的值、公式、合并、列宽行高、隐藏的表都保留 */
-export function fromSheetJS(wb: XLSX.WorkBook, id: string, name: string): IWorkbookData {
+/** 富文本的一格：带链接的格子只能这么存。runs 是几段不同的样子 */
+function richCell(text: string, url: string | null, runs: Run[] = []): ICellData {
+  const body = text.replace(/\r\n?|\n/g, '\r'), paragraphs = [...body].reduce<{ startIndex: number }[]>((a, ch, i) => { if (ch === '\r') a.push({ startIndex: i }); return a; }, []);
+  return {
+    v: text, t: CellValueType.STRING,
+    p: {
+      id: 'd', documentStyle: {},
+      body: {
+        dataStream: body + '\r\n', textRuns: runs, paragraphs: [...paragraphs, { startIndex: body.length }], sectionBreaks: [{ startIndex: body.length + 1 }],
+        ...(url ? { customRanges: [{ startIndex: 0, endIndex: body.length - 1, rangeId: `link-${Math.random().toString(36).slice(2, 10)}`, rangeType: CustomRangeType.HYPERLINK, properties: { url } }] } : {}),
+      },
+    } as unknown as ICellData['p'],
+  };
+}
+/** Excel 的链接：外面的网址照用；指向这份表格里的位置（#Sheet1!A1）换成 Univer 的写法 */
+function linkUrl(target: string, ids: Map<string, string>): string | null {
+  if (target[0] !== '#') return /^(https?|mailto|tel|ftp):/i.test(target) ? target : null;
+  const m = /^#(?:'((?:[^']|'')+)'|([^!]+))!\$?([A-Z]+)\$?(\d+)/i.exec(target), sid = m ? ids.get((m[1]?.replace(/''/g, "'") ?? m[2]!).toLowerCase()) : undefined;
+  return m && sid ? `#gid=${sid}&range=${m[3]}${m[4]}` : null;
+}
+
+/** SheetJS 解析出来的工作簿变成 Univer 的内容：格子的值、公式、合并、列宽行高、隐藏的表、链接、批注；extras 是 xlsx.ts 读出来的样式、冻结、下拉列表这些 */
+export function fromSheetJS(wb: XLSX.WorkBook, id: string, name: string, extras: Extras | null = null): IWorkbookData {
+  const ids = new Map(wb.SheetNames.map((sn, i) => [sn.toLowerCase(), `sheet-${String(i + 1).padStart(2, '0')}`]));
+  const res: Record<string, Record<string, unknown>> = { [FILTER]: {}, [VALIDATION]: {}, [CONDITIONAL]: {}, [NOTE]: {} };
   const sheets: IWorkbookData['sheets'] = {};
   const sheetOrder: string[] = [];
   wb.SheetNames.forEach((sn, i) => {
@@ -140,9 +166,14 @@ export function fromSheetJS(wb: XLSX.WorkBook, id: string, name: string): IWorkb
     let maxR = -1, maxC = -1;
     for (const k of Object.keys(ws)) {
       if (k[0] === '!') continue;
-      const d = cellFromSheetJS(ws[k] as XLSX.CellObject);
+      const x = ws[k] as XLSX.CellObject, { r, c } = XLSX.utils.decode_cell(k);
+      const note = x.c?.map((n) => n.t ?? '').join('\n').trim();
+      if (note) ((res[NOTE]![sid] ??= {}) as Record<number, Record<number, unknown>>)[r] = { ...((res[NOTE]![sid] as Record<number, Record<number, unknown>>)[r]), [c]: { id: `note-${r}-${c}`, row: r, col: c, note, width: 180, height: 90 } };
+      let d = cellFromSheetJS(x);
       if (!d) continue;
-      const { r, c } = XLSX.utils.decode_cell(k);
+      const plain = typeof d.v === 'string' && !d.f, url = plain && x.l?.Target ? linkUrl(unesc(x.l.Target), ids) : null;
+      const runs = plain && typeof x.r === 'string' && /<r[\s>]/.test(x.r) ? extras?.runs(x.r) ?? [] : [];
+      if (url || runs.length) d = { ...richCell(String(d.v), url, runs), ...(d.s ? { s: d.s } : {}) };
       (cellData[r] ??= {})[c] = d;
       if (r > maxR) maxR = r;
       if (c > maxC) maxC = c;
@@ -154,16 +185,30 @@ export function fromSheetJS(wb: XLSX.WorkBook, id: string, name: string): IWorkb
     const rowData: IWorksheetData['rowData'] = {};
     (ws['!rows'] ?? []).forEach((r, ri) => { const h = r?.hpx ?? (r?.hpt ? Math.round(r.hpt * 4 / 3) : undefined); if (h) rowData[ri] = { h }; if (r?.hidden) rowData[ri] = { ...rowData[ri], hd: 1 }; });
     const hidden = wb.Workbook?.Sheets?.[i]?.Hidden ? 1 : 0;
+    const ex = extras?.sheets[i];
+    for (const [r, c, s] of ex?.cells ?? []) { const row = cellData[r] ??= {}; row[c] = { ...row[c], s }; }
+    if (ex?.filter) res[FILTER]![sid] = ex.filter;
+    if (ex?.valid) res[VALIDATION]![sid] = ex.valid;
+    if (ex?.cond) res[CONDITIONAL]![sid] = ex.cond;
     sheets[sid] = {
       id: sid, name: sn, hidden,
-      rowCount: Math.max(maxR + 1 + 20, EMPTY_ROWS), columnCount: Math.max(maxC + 1 + 4, EMPTY_COLS),
-      cellData, mergeData, columnData, rowData,
+      // 列宽行高 xlsx.ts 读得更准（SheetJS 把行高的「磅」当成像素，行会矮四分之一），读到了就用它的
+      ...{ columnData, rowData }, ...ex?.sheet,
+      rowCount: Math.max(maxR + 1 + 20, (ex?.sheet.rowCount ?? 0) + 20, EMPTY_ROWS), columnCount: Math.max(maxC + 1 + 4, (ex?.sheet.columnCount ?? 0) + 4, EMPTY_COLS),
+      cellData, mergeData,
     };
     sheetOrder.push(sid);
   });
   if (!sheetOrder.length) return emptyWorkbook(id, name);
-  return centerMerged({ id, name, appVersion: APP_VERSION, locale: LocaleType.ZH_CN, styles: {}, sheetOrder, sheets });
+  const resources = Object.entries(res).filter(([, d]) => Object.keys(d).length).map(([n, d]) => ({ name: n, data: JSON.stringify(d) }));
+  // 定义的名称：公式里会用到；_xlnm 开头的是打印区域这类 Excel 自己用的
+  const names = (wb.Workbook?.Names ?? []).filter((n) => n.Name && n.Ref && !n.Name.startsWith('_xlnm') && !n.Ref.includes('#REF!')).map((n, i) => ({ id: `name-${i + 1}`, name: n.Name, formulaOrRefString: /^[^"(]*![$A-Z\d:]+$/i.test(n.Ref) ? n.Ref : '=' + n.Ref, localSheetId: n.Sheet !== undefined ? sheetOrder[n.Sheet] ?? ALL_SHEETS : ALL_SHEETS }));
+  if (names.length) resources.push({ name: 'SHEET_DEFINED_NAME_PLUGIN', data: JSON.stringify(Object.fromEntries(names.map((n) => [n.id, n]))) });
+  const data: IWorkbookData = { id, name, appVersion: APP_VERSION, locale: LocaleType.ZH_CN, styles: extras?.styles ?? {}, sheetOrder, sheets, resources };
+  return centerMerged(data);
 }
+/** 名称在整份表格里都能用时，Univer 写的是这个 */
+const ALL_SHEETS = 'AllDefaultWorkbook';
 
 /** 读一份 xlsx / xls / csv 的二进制。cellStyles 开着才会解析列宽行高（!cols / !rows） */
 export function readSpreadsheet(buf: ArrayBuffer): XLSX.WorkBook {
@@ -196,16 +241,7 @@ function cellToSheetJS(cell: ICellData | null | undefined, styles: IWorkbookData
   return out;
 }
 
-/** Excel 的表名最多 31 个字，不能有 [ ] : * ? / \，也不能重复 */
-function sheetName(name: string, used: Set<string>): string {
-  let base = name.replace(/[[\]:*?/\\]/g, ' ').trim().slice(0, 31) || 'Sheet';
-  let n = base, i = 2;
-  while (used.has(n.toLowerCase())) { const suffix = ` (${i++})`; n = base.slice(0, 31 - suffix.length) + suffix; }
-  used.add(n.toLowerCase());
-  return n;
-}
-
-/** 一张 Univer 工作表变成 SheetJS 工作表 */
+/** 一张 Univer 工作表变成 SheetJS 工作表（导出 csv 用，只有值） */
 export function sheetToSheetJS(sh: Partial<IWorksheetData>, styles: IWorkbookData['styles']): XLSX.WorkSheet {
   const ws: XLSX.WorkSheet = {};
   let maxR = -1, maxC = -1;
@@ -230,23 +266,9 @@ export function sheetToSheetJS(sh: Partial<IWorksheetData>, styles: IWorkbookDat
   return ws;
 }
 
-/** 整份 Univer 内容变成 SheetJS 工作簿 */
-export function toSheetJS(data: IWorkbookData): XLSX.WorkBook {
-  const wb = XLSX.utils.book_new();
-  const used = new Set<string>();
-  for (const sid of data.sheetOrder) {
-    const sh = data.sheets[sid];
-    if (!sh) continue;
-    XLSX.utils.book_append_sheet(wb, sheetToSheetJS(sh, data.styles), sheetName(sh.name ?? sid, used));
-  }
-  if (!wb.SheetNames.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[]]), 'Sheet1');
-  return wb;
-}
-
-/** 导出成 xlsx 的二进制 */
-export function xlsxBlob(data: IWorkbookData): Blob {
-  const out = XLSX.write(toSheetJS(data), { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
-  return new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+/** 导出成 xlsx 的二进制，带样式、冻结、下拉列表、条件格式、筛选、批注、链接（xlsx.ts） */
+export async function xlsxBlob(data: IWorkbookData): Promise<Blob> {
+  return new Blob([await styledXlsx(data) as Uint8Array<ArrayBuffer>], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
 
 /** 当前工作表导出成 csv：带 BOM，Excel 打开中文不乱码 */
