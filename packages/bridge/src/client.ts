@@ -1,5 +1,5 @@
 /** 调宿主接口：所有请求带编辑令牌。跨域部署时宿主要允许这个来源 */
-import type { ChatGroup, DirectoryUser, EditorDoc, EditorFile, OutlineBody, OutlineResult, PresenceUser, SaveBody, SaveConflict, SaveResult, SurveyResponse } from './protocol';
+import type { ChatGroup, DirectoryUser, EditorDoc, EditorFile, FlowRow, FlowRun, FlowStatus, OutlineBody, OutlineResult, PresenceUser, SaveBody, SaveConflict, SaveResult, SurveyResponse } from './protocol';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public data?: unknown) { super(message); }
@@ -89,6 +89,16 @@ export class EditorClient {
    * 返回发到了几个人、几个群，skipped 是没发成的（不在群里、不是同事…）
    */
   notify(body: { users: string[]; groups: string[]; text: string }): Promise<{ users: number; groups: number; skipped: number }> { return this.request('POST', '/notify', body); }
+  /** 这份内容的工作流。宿主没有这个接口（旧的宿主）时返回 null，编辑器就说这里用不了 */
+  async flows(): Promise<{ flows: FlowRow[] } | null> {
+    try { return await this.request('GET', '/flows'); } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return null; throw e; }
+  }
+  addFlow(body: { name: string; def: unknown; enabled?: boolean }): Promise<FlowRow> { return this.request('POST', '/flows', body); }
+  saveFlow(id: string, body: { name?: string; def?: unknown; enabled?: boolean }): Promise<FlowRow> { return this.request('PUT', `/flows/${encodeURIComponent(id)}`, body); }
+  delFlow(id: string): Promise<{ ok: true }> { return this.request('DELETE', `/flows/${encodeURIComponent(id)}`); }
+  flowRuns(id: string): Promise<{ runs: FlowRun[] }> { return this.request('GET', `/flows/${encodeURIComponent(id)}/runs`); }
+  /** 现在就跑一次：按钮触发（button）或者试跑；rid 是哪条记录。等它跑完才返回 */
+  runFlow(id: string, body: { rid?: string; button?: boolean }): Promise<{ status: FlowStatus; error: string }> { return this.request('POST', `/flows/${encodeURIComponent(id)}/run`, body); }
   /** AI 识别目录：把文档里的短段落交给宿主的模型，认出哪些是标题、各是几级。宿主没有这个接口时抛 ApiError(404 / 405) */
   outline(body: OutlineBody): Promise<OutlineResult> { return this.request('POST', '/outline', body); }
   responses(): Promise<{ responses: SurveyResponse[] }> { return this.request('GET', '/responses'); }

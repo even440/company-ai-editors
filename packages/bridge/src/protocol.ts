@@ -17,6 +17,15 @@ export interface DirectoryUser { id: string; name: string; dept: string; tint: s
  * 自己在的能选、能点开；这份内容里已经填着、自己不在的群只给名字（mine 为 false），不带 mine 的（旧的宿主）当作在
  */
 export interface ChatGroup { id: string; name: string; members: number; mine?: boolean }
+/**
+ * 宿主替这份内容自动跑的流程（多维表格的工作流，2026-12-15）。定义（def）是什么样由编辑器定、宿主照着跑，这里不管；
+ * 存在宿主那边、不在内容里：内容谁能编辑谁就能改、还能恢复历史版本，而流程是用 by 这个人的权限跑的，不能跟着内容一起被改
+ */
+export interface FlowRow { id: string; name: string; enabled: boolean; def: unknown; by: string; updatedAt: string; last: { at: string; status: FlowStatus } | null }
+/** ok 跑完了、fail 出错、stop 中途按设定结束（比如没找到记录） */
+export type FlowStatus = 'ok' | 'fail' | 'stop';
+/** 一次运行：on 是什么触发的，title 是触发它的那条记录，steps 是跑过的每一步和结果 */
+export interface FlowRun { id: string; at: string; status: FlowStatus; ms: number; on: string; title: string; error: string; steps: { id: string; ok: boolean; note: string }[] }
 /** 附在内容上的文件（上传的文件本身，或导入前的源文件） */
 export interface EditorFile { id: string; name: string; size: number; mime: string; url: string }
 

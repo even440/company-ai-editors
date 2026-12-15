@@ -3,6 +3,7 @@
  * 筛选 / 排序 / 隐藏字段不交给 react-table，而是在 model.ts 里按视图算好再喂进来，这样五种视图共用同一套逻辑。
  * 格子的操作照 Lark（2026-12-15）：点一下选中（放不下的内容原地展开成全文），再点一下 / 双击 / 回车 / 直接打字进入编辑，方向键挪动；
  * 行高四档，高的几档里字换行；行号和第一列冻结在左边。
+ * 分组（2026-12-15）：组的标题也占一行、和记录一样高，所以还是按行号算滚动位置；收起哪些组只记在这里，不存进内容。底下一行是统计。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { constructTable, createColumnHelper, tableFeatures, type Table } from '@tanstack/react-table';
@@ -10,7 +11,8 @@ import { useSession } from '../shell/session';
 import { Confirm, Icon, cx } from '../shell/ui';
 import { AttachPop, ButtonCell, CellView, ImgChips, ImgView, MenuItem, Picker, Popover, ScanModal, Stars, pastedImages, uploadImgs } from './cells';
 import { BT } from './i18n';
-import { FT, ROW_H, clampW, dateInput, dateStore, imgsOf, isAuto, isChoice, isEmpty, isListType, isNumeric, isUserType, locOf, locSet, textOf, val, type Content, type Field, type FileVal, type Rec, type RowH, type UserMap, type View } from './model';
+import { WT } from './i18n-wf';
+import { FT, ROW_H, STATS, clampW, hasFlow, fillOf, groupRows, statOf, statsFor, sortsOf, dateInput, dateStore, imgsOf, isAuto, isChoice, isEmpty, isListType, isNumeric, isUserType, locOf, locSet, textOf, val, type Content, type Field, type FileVal, type Rec, type Row, type RowH, type Stat, type UserMap, type View } from './model';
 
 const features = tableFeatures({});
 const helper = createColumnHelper<typeof features, Rec>();
@@ -51,9 +53,11 @@ export interface GridProps {
   /** 文本格子里贴的图片：接在后面、按文件编号去掉 */
   onAddImgs: (rid: string, fid: string, files: FileVal[]) => void;
   onDelImg: (rid: string, fid: string, id: string) => void;
-  onOpen: (rid: string) => void;
+  onOpen: (rid: string, tab?: 'info' | 'flow') => void;
   /** 新增一条记录，返回编号 */
-  onAdd: () => string;
+  onAdd: (preset?: Record<string, unknown>) => string;
+  /** 底下一行的统计：这一列算什么；null 是不算 */
+  onStat: (fid: string, s: Stat | null) => void;
   onFieldMenu: (f: Field, at: { x: number; y: number }) => void;
   onAddField: () => void;
   /** 拖表头的竖线调了列宽；null 是双击竖线、回到默认宽度 */
@@ -163,7 +167,7 @@ function CellEditor({ f, v, editing, box, pad, onStart, onCommit, onCancel, onTa
       type={isNumeric(f.type) ? 'number' : f.type === 'date' ? (f.time ? 'datetime-local' : 'date') : f.type === 'phone' ? 'tel' : f.type === 'email' ? 'email' : 'text'} />;
 }
 
-export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, onDelImg, onOpen, onAdd, onFieldMenu, onAddField, onWidth, onInsertRecs, onInsertFields, onDelete }: GridProps) {
+export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, onDelImg, onOpen, onAdd, onFieldMenu, onAddField, onWidth, onInsertRecs, onInsertFields, onDelete, onStat }: GridProps) {
   const s = useSession();
   const columns = useMemo(() => helper.columns(fields.map((f) => helper.accessor((r: Rec) => val(f, r), { id: f.id, header: f.name }))), [fields]);
   // 只用 react-table 的列模型（列定义、表头分组、按行取格子），实例随列和数据重建；为什么不用 useTable 见 staticBindings 的注释
@@ -189,7 +193,8 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
   const [del, setDel] = useState<string | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0), [vh, setVh] = useState(600);
-  const pendingBottom = useRef(false);
+  /** 刚加的记录：画出来以后滚到它那里（分组、排序以后不一定在最下面） */
+  const pending = useRef<string | null>(null);
   /** 行高：这个视图选的那一档（没选过是最矮的） */
   const rh: RowH = view.rowH ?? 's', RH = ROW_H[rh].h;
   /** 手指点的屏幕上不放那个看不见的输入框：它一拿到焦点就会把键盘弹出来；要改就再点一下 */
@@ -201,16 +206,35 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
     return () => ro.disconnect();
   }, []);
   const onScroll = useCallback(() => { const el = wrap.current; if (el) setScrollTop(el.scrollTop); }, []);
-  useEffect(() => { if (pendingBottom.current && wrap.current) { pendingBottom.current = false; wrap.current.scrollTop = wrap.current.scrollHeight; } });
+  useEffect(() => { const id = pending.current; if (!id || !wrap.current) return; const i = rows.findIndex((x) => x.id === id); if (i < 0) return; pending.current = null; reveal(i, 0); });
   // 只读、或者字段被删掉 / 换了类型时收起编辑状态
   useEffect(() => { if (ro) { setEdit(null); setPick(null); } }, [ro]);
   // 选中的格子里没有输入框（选项、人员这类，或者只读）时焦点放在表格上，方向键、复制才收得到；弹出的面板关掉以后也放回来
   useEffect(() => { if (!sel || pick || scan) return; const a = document.activeElement; if (!a || a === document.body) wrap.current?.focus({ preventScroll: true }); }, [sel, edit, pick, scan]);
 
-  const rows = table.getRowModel().rows;
-  const start = Math.max(0, Math.floor(scrollTop / RH) - OVERSCAN), end = Math.min(rows.length, Math.ceil((scrollTop + vh) / RH) + OVERSCAN);
+  const all = table.getRowModel().rows;
+  /** 收起来的组（groupRows 给的 key） */
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
+  const grouped = !!view.groups?.length;
+  // 画出来的每一行：组的标题或者一条记录。n 是这条记录的行号（收起来的组里的也算数，展开收起号不变）
+  const lines = useMemo<Row[]>(() => groupRows(c, recs, view.groups, users, closed), [c, recs, view.groups, users, closed]);
+  const rowById = useMemo(() => new Map(all.map((x) => [x.id, x])), [all]);
+  /** 看得见的记录，按画出来的先后：方向键、底下的统计、全选这些用它 */
+  const rows = useMemo(() => lines.flatMap((l) => { const x = 'r' in l ? rowById.get(l.r.id) : undefined; return x ? [x] : []; }), [lines, rowById]);
+  const lineOf = (rid: string) => lines.findIndex((l) => 'r' in l && l.r.id === rid);
+  const toggleGroup = (key: string) => setClosed((o) => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  const foldAll = (on: boolean) => setClosed(on ? new Set(groupRows(c, recs, view.groups, users, new Set()).flatMap((l) => ('g' in l && l.g.level === 0 ? [l.g.key] : []))) : new Set());
+  /** 在一组里加记录：这一组（连同外面几层）的值先填好；系统字段、公式这类填不了的跳过 */
+  const addIn = (li: number) => {
+    const preset: Record<string, unknown> = {}; let level = Infinity;
+    for (let i = li; i >= 0 && level > 0; i--) { const l = lines[i]; if ('g' in l && l.g.level < level) { level = l.g.level; if (!isAuto(l.g.f.type) && l.g.v !== '') preset[l.g.f.id] = l.g.v; } }
+    pending.current = onAdd(preset);
+  };
+  const [statAt, setStatAt] = useState<{ f: Field; x: number; y: number } | null>(null);
+  const stats = useMemo(() => new Map(fields.flatMap((f) => { const k = view.stats?.[f.id]; return k && statsFor(f).includes(k) ? [[f.id, statOf(f, recs, k, users)] as const] : []; })), [fields, recs, users, view.stats]);
+  const start = Math.max(0, Math.floor(scrollTop / RH) - OVERSCAN), end = Math.min(lines.length, Math.ceil((scrollTop + vh) / RH) + OVERSCAN);
   // 行号列按位数加宽，几千行时 4 位数字也放得下
-  const nw = Math.max(44, 18 + String(rows.length).length * 8);
+  const nw = Math.max(44, 18 + String(all.length).length * 8);
   /** 列宽：正在拖的 → 这个视图里拖过的 → 这种字段的默认宽度 */
   const wOf = (f: Field) => (drag?.fid === f.id ? drag.w : view.widths?.[f.id] ?? widthOf(f));
   const total = fields.reduce((s, f) => s + wOf(f), 0) + nw + 44;
@@ -260,6 +284,8 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
     if (f.type === 'attach') { if (ro && !(Array.isArray(v) && v.length)) return; setEdit(null); setPick({ rid, fid: f.id, at: { x: r.left, y: r.bottom + 2 } }); return; }
     // 签字要画板：打开这条记录的弹窗去签（只读时也能点开看是谁签的）
     if (f.type === 'sign') { onOpen(rid); return; }
+    // 设了规矩的流程：打开右侧面板的「流程」页，要填什么、谁来完成都在那儿；没设规矩的还是点开选
+    if (hasFlow(f)) { onOpen(rid, 'flow'); return; }
     if (ro || isAuto(f.type) || f.type === 'rating' || f.type === 'button') return;
     if (f.type === 'check') { onSet(rid, f.id, !v); return; }
     if (isChoice(f.type) || isListType(f.type) || isUserType(f.type)) { setEdit(null); setPick({ rid, fid: f.id, at: { x: r.left, y: r.bottom + 2 } }); return; }
@@ -278,13 +304,13 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
     setPick(null);
     if (same || e.detail > 1) setEdit({ rid, fid: f.id }); else if (edit) setEdit(null);
   };
-  const addRow = () => { const id = onAdd(); const f = fields.find((x) => x.type === 'text') ?? fields.find(typed); pendingBottom.current = true; if (f) { setSel({ rid: id, fid: f.id }); setEdit({ rid: id, fid: f.id }); } };
+  const addRow = () => { const id = onAdd(); const f = fields.find((x) => x.type === 'text') ?? fields.find(typed); pending.current = id; if (f) { setSel({ rid: id, fid: f.id }); setEdit({ rid: id, fid: f.id }); } };
 
   /** 把第 r 行、第 c 个字段的格子滚进看得见的地方：上面让开表头，下面让开「新增记录」，左边让开冻结的行号和第一列 */
   const reveal = (r: number, c: number) => {
     const el = wrap.current; if (!el) return;
     const head = el.querySelector('thead')?.getBoundingClientRect().height ?? 0, foot = el.querySelector('tfoot')?.getBoundingClientRect().height ?? 0;
-    const top = r * RH, bottom = top + RH + head + foot;
+    const at = lineOf(rows[r].id), top = at * RH, bottom = top + RH + head + foot;
     if (top < el.scrollTop) el.scrollTop = top; else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
     if (c === 0) return;
     const frozen = nw + (matchMedia('(max-width: 600px)').matches ? 0 : wOf(fields[0])), left = nw + fields.slice(0, c).reduce((x, f) => x + wOf(f), 0), right = left + wOf(fields[c]);
@@ -346,14 +372,20 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
     <table className={cx('bs-grid', !ro && 'editable', rh !== 's' && 'tall', 'rh-' + rh)} style={{ width: total }}>
       <colgroup><col style={{ width: nw }} />{fields.map((f) => <col key={f.id} style={{ width: wOf(f) }} />)}<col /></colgroup>
       <thead>{table.getHeaderGroups().map((g) => <tr key={g.id}><th className="bs-n fz" style={{ left: 0 }}>#</th>
-        {g.headers.map((h, hi) => { const f = byId.get(h.column.id)!; const s = view.sort?.fid === f.id ? view.sort.dir : null; return <th key={h.id} className={hi === 0 ? 'fz' : undefined} style={hi === 0 ? { left: nw } : undefined} title={`${f.name}（${FT[f.type][1]}）`} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onFieldMenu(f, { x: r.left, y: r.bottom + 2 }); }} onContextMenu={(e) => { e.preventDefault(); onFieldMenu(f, { x: e.clientX, y: e.clientY }); }}>
+        {g.headers.map((h, hi) => { const f = byId.get(h.column.id)!; const s = sortsOf(view).find((x) => x.fid === f.id)?.dir ?? null; return <th key={h.id} className={hi === 0 ? 'fz' : undefined} style={hi === 0 ? { left: nw } : undefined} title={`${f.name}（${FT[f.type][1]}）`} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onFieldMenu(f, { x: r.left, y: r.bottom + 2 }); }} onContextMenu={(e) => { e.preventDefault(); onFieldMenu(f, { x: e.clientX, y: e.clientY }); }}>
           <span className="bs-th"><Icon name={FT[f.type][0]} /><b>{h.isPlaceholder ? null : String(h.column.columnDef.header ?? f.name)}</b>{s ? <Icon className="bs-sort" name={s === 'asc' ? 'up' : 'down'} /> : null}</span>
           <i className={cx('bs-rz', drag?.fid === f.id && 'on')} role="separator" aria-orientation="vertical" title={BT.resizeTip} onPointerDown={(e) => startResize(e, f)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); onWidth(f.id, null); }} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} /></th>; })}
         <th className="bs-addf">{ro ? null : <button type="button" className="btn ghost sm icon-only" onClick={onAddField} aria-label="添加字段" title="添加字段"><Icon name="plus" /></button>}</th></tr>)}</thead>
       <tbody>
         {start > 0 ? <tr aria-hidden="true"><td colSpan={cols} style={{ height: start * RH, padding: 0, border: 0 }} /></tr> : null}
-        {rows.slice(start, end).map((row, i) => <tr key={row.id} className={cx('bs-row', ctx?.rid === row.id && 'ctx')}>
-          <td className="bs-n click fz" style={{ left: 0 }} title={BT.openRec} onClick={() => onOpen(row.id)} onContextMenu={(e) => rowMenu(e, row.id)}>{start + i + 1}</td>
+        {lines.slice(start, end).map((line, i) => {
+          if ('g' in line) return <tr key={line.g.key} className={cx('bs-grow', 'l' + line.g.level)}><td colSpan={cols}><div className="bs-gh" style={{ paddingLeft: 8 + line.g.level * 20 }}>
+            <button type="button" className="bs-gt" aria-expanded={!closed.has(line.g.key)} onClick={() => toggleGroup(line.g.key)}><Icon name={closed.has(line.g.key) ? 'chevron' : 'down'} /><span className="muted">{line.g.f.name}</span>{line.g.v === '' ? <b>{WT.none}</b> : <span className="bs-cv"><CellView f={line.g.f} v={line.g.v} users={users} /></span>}<i>{line.g.n}</i></button>
+            {ro ? null : <button type="button" className="btn ghost sm icon-only bs-gadd" onClick={() => addIn(start + i)} aria-label={WT.addInGroup} title={WT.addInGroup}><Icon name="plus" /></button>}</div></td></tr>;
+          const row = rowById.get(line.r.id); if (!row) return null;
+          const fill = view.fills?.length ? fillOf(c, view, row.original, users) : null;
+          return <tr key={row.id} className={cx('bs-row', ctx?.rid === row.id && 'ctx', fill?.row && 'fill f-' + fill.row)}>
+          <td className="bs-n click fz" style={{ left: 0 }} title={BT.openRec} onClick={() => onOpen(row.id)} onContextMenu={(e) => rowMenu(e, row.id)}>{line.n}</td>
           {row.getAllCells().map((cell, ci) => { const f = byId.get(cell.column.id)!, v = cell.getValue();
             const selected = sel?.rid === row.id && sel.fid === f.id, editing = selected && edit?.rid === row.id && edit.fid === f.id;
             // 输入框在不在：正在改的时候一定在；选中没在改时，能打字的格子里放一个看不见的（日期的输入框一打字就乱填，不放；手指点的屏幕也不放）
@@ -362,7 +394,7 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
             const imgs = f.type === 'text' ? imgsOf(f, row.original) : [], busy = f.type === 'text' ? sending[row.id + ':' + f.id] ?? 0 : 0, pics = imgs.length > 0 || busy > 0;
             const body = pics ? <span className="bs-tx"><span className="bs-tx-t"><CellView f={f} v={v} users={users} /></span><ImgChips files={imgs} busy={busy} onOpen={(at) => setImg({ rid: row.id, fid: f.id, at })} /></span>
               : f.type === 'rating' && !ro ? <Stars v={v} onChange={(n) => onSet(row.id, f.id, n)} /> : f.type === 'button' ? <ButtonCell f={f} r={row.original} /> : <CellView f={f} v={v} users={users} />;
-            return <td key={cell.id} className={cx('bs-cell', isNumeric(f.type) && f.type !== 'rating' && f.type !== 'progress' && 'num', isAuto(f.type) && 'auto', selected && 'sel', editing && 'editing', ci === 0 && 'fz')} style={ci === 0 ? { left: nw } : undefined}
+            return <td key={cell.id} className={cx('bs-cell', isNumeric(f.type) && f.type !== 'rating' && f.type !== 'progress' && 'num', isAuto(f.type) && 'auto', selected && 'sel', editing && 'editing', ci === 0 && 'fz', fill?.cells?.[f.id] && 'fill f-' + fill.cells[f.id], f.type === 'stage' && 'stg')} style={ci === 0 ? { left: nw } : undefined}
               onClick={(e) => clickCell(e, row.id, f, v)} onContextMenu={(e) => rowMenu(e, row.id, f.id)}>
               <div className="bs-cv">{body}</div>
               {boxed ? <CellEditor f={f} v={v} editing={editing} box={wrap} pad={pics ? 16 + Math.min(imgs.length, 3) * 28 + (imgs.length > 3 ? 24 : 0) + (busy ? 18 : 0) : undefined}
@@ -374,12 +406,18 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
               {ci === 0 && !editing ? <button type="button" className="bs-open" title={BT.openRec} aria-label={BT.openRec} tabIndex={-1} onClick={(e) => { e.stopPropagation(); onOpen(row.id); }}><Icon name="expand" /></button> : null}
             </td>; })}
           <td />
-        </tr>)}
-        {end < rows.length ? <tr aria-hidden="true"><td colSpan={cols} style={{ height: (rows.length - end) * RH, padding: 0, border: 0 }} /></tr> : null}
-        {!rows.length && ro ? <tr><td colSpan={cols} className="bs-empty">没有记录</td></tr> : null}
+        </tr>; })}
+        {end < lines.length ? <tr aria-hidden="true"><td colSpan={cols} style={{ height: (lines.length - end) * RH, padding: 0, border: 0 }} /></tr> : null}
+        {!lines.length && ro ? <tr><td colSpan={cols} className="bs-empty">没有记录</td></tr> : null}
       </tbody>
       {/* 「新增记录」贴在表格区域的底边：行多的时候不用一直拉到最后一行才看得到（用户 2026-12-10）；行少、没占满时还是紧跟在最后一行下面 */}
-      {ro ? null : <tfoot><tr className="bs-addrow"><td colSpan={cols}><button type="button" className="btn ghost sm" onClick={addRow}><Icon name="plus" />新增记录</button></td></tr></tfoot>}
+      <tfoot>
+        {ro ? null : <tr className="bs-addrow"><td colSpan={cols}><button type="button" className="btn ghost sm" onClick={addRow}><Icon name="plus" />{WT.addRec}</button>{grouped ? <><button type="button" className="btn ghost sm" onClick={() => foldAll(closed.size === 0)}><Icon name={closed.size ? 'down' : 'chevron'} />{closed.size ? WT.expandAll : WT.collapseAll}</button></> : null}</td></tr>}
+        {/* 统计（照 Lark 最底下那行）：第一列写有几条记录，每一列点开选算什么；只读的人也能选，只是不保存 */}
+        <tr className="bs-stats"><td className="bs-n fz" style={{ left: 0 }} />
+          {fields.map((f, i) => { const k = view.stats?.[f.id], v = stats.get(f.id), can = statsFor(f).length > 0; return <td key={f.id} className={i === 0 ? 'fz' : undefined} style={i === 0 ? { left: nw } : undefined}>
+            <button type="button" disabled={!can} className={cx(v !== undefined && 'on')} title={can ? WT.statTip : undefined} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setStatAt({ f, x: r.left, y: r.top }); }}>{v !== undefined && k ? <><span>{WT.stat[k]}</span><b>{v || '—'}</b></> : i === 0 ? <span>{WT.recN(recs.length)}</span> : <span className="hint">{can ? WT.statTip : ''}</span>}</button></td>; })}<td /></tr>
+      </tfoot>
     </table>
     {ctx ? <Popover at={ctx.at} onClose={closeCtx} className="bs-ctx">
       {ro ? null : <>
@@ -391,6 +429,10 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
         <div className="dmenu-d" /></>}
       <MenuItem icon="file" label={BT.openRec} onClick={() => { onOpen(ctx.rid); closeCtx(); }} />
       {ro ? null : <MenuItem icon="trash" label={BT.delRec} crit onClick={() => { setDel(ctx.rid); closeCtx(); }} />}
+    </Popover> : null}
+    {statAt ? <Popover at={{ x: statAt.x, y: statAt.y }} onClose={() => setStatAt(null)} width={180}>
+      <MenuItem label={WT.statNone} on={!view.stats?.[statAt.f.id]} onClick={() => { onStat(statAt.f.id, null); setStatAt(null); }} />
+      {STATS.filter((k) => statsFor(statAt.f).includes(k)).map((k) => <MenuItem key={k} label={WT.stat[k]} on={view.stats?.[statAt.f.id] === k} onClick={() => { onStat(statAt.f.id, k); setStatAt(null); }} />)}
     </Popover> : null}
     {del ? <Confirm title={BT.delRec} text={BT.delRecAsk} ok={BT.del} danger onOk={() => onDelete(del)} onClose={() => setDel(null)} /> : null}
     {pick && pickField && pickRec ? (pickField.type === 'attach'

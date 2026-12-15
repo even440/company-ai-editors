@@ -18,6 +18,8 @@ const PORT = Number(process.argv[2] || 5180), EDITORS = (process.argv[3] || 'htt
 const here = path.dirname(fileURLToPath(import.meta.url));
 const docs = new Map(Object.entries(structuredClone(SAMPLES)).map(([id, d]) => [id, { id, version: 1, plain: '', updatedAt: new Date().toISOString(), collecting: d.kind === 'survey', importFile: null, ...d }]));
 const assets = new Map(), responses = new Map();
+/** 多维表格的工作流：docId → 名单 */
+const flows = new Map();
 const me = USERS[0];
 let seq = 0;
 
@@ -148,6 +150,24 @@ http.createServer(async (req, res) => {
     if (p === '/groups') { json(res, 200, { groups: [{ id: 'g_sales', name: '销售部', members: 12, mine: true }, { id: 'g_ops', name: '货柜跟踪群', members: 7, mine: true }, { id: 'g_all', name: '全员群', members: 86, mine: true }, { id: 'g_fin', name: '财务群', members: 5, mine: false }] }); return; }
     // 按钮「发消息」：不真发，记在日志里
     if (p === '/notify' && req.method === 'POST') { const b = JSON.parse((await readBody(req)).toString('utf8') || '{}'); console.log(`[发消息] ${doc.id} 成员=${(b.users || []).join(',')} 群=${(b.groups || []).join(',')} 内容=${String(b.text).slice(0, 80)}`); json(res, 200, { users: (b.users || []).length, groups: (b.groups || []).filter((g) => g !== 'g_fin').length, skipped: (b.groups || []).filter((g) => g === 'g_fin').length }); return; }
+    // 多维表格的工作流：名单、增删改是真的；「跑」只记一条假日志（真的在平台的服务器上跑）
+    if (p === '/flows' || p.startsWith('/flows/')) {
+      const list = flows.get(doc.id) || [], [, , id, sub] = p.split('/'), w = list.find((x) => x.id === id), row = (x) => ({ id: x.id, name: x.name, enabled: x.enabled, def: x.def, by: x.by, updatedAt: x.updatedAt, last: x.runs[0] ? { at: x.runs[0].at, status: x.runs[0].status } : null });
+      flows.set(doc.id, list);
+      if (req.method !== 'GET' && readonly) { json(res, 403, { error: '只读' }); return; }
+      const b = req.method === 'POST' || req.method === 'PUT' ? JSON.parse((await readBody(req)).toString('utf8') || '{}') : {};
+      if (!id && req.method === 'GET') { json(res, 200, { flows: list.map(row) }); return; }
+      if (!id && req.method === 'POST') { const n = { id: 'w' + (++seq), name: b.name || '未命名工作流', enabled: !!b.enabled, def: b.def, by: me.name, updatedAt: new Date().toISOString(), runs: [] }; list.push(n); json(res, 200, row(n)); return; }
+      if (!w) { json(res, 404, { error: '没有这条工作流' }); return; }
+      if (!sub && req.method === 'PUT') { for (const k of ['name', 'enabled', 'def']) if (b[k] !== undefined) w[k] = b[k]; w.updatedAt = new Date().toISOString(); json(res, 200, row(w)); return; }
+      if (!sub && req.method === 'DELETE') { list.splice(list.indexOf(w), 1); json(res, 200, { ok: true }); return; }
+      if (sub === 'runs') { json(res, 200, { runs: w.runs }); return; }
+      if (sub === 'run') {
+        const all = []; const walk = (l) => l.forEach((x) => { all.push(x); walk([...(x.yes || []), ...(x.no || []), ...(x.body || [])]); }); walk(w.def?.steps || []);
+        const r = { id: 'run' + (++seq), at: new Date().toISOString(), status: 'ok', ms: 120, on: b.button ? 'button' : 'test', title: b.rid || '', error: '', steps: all.map((x) => ({ id: x.id, ok: true, note: '假宿主：没有真跑' })) };
+        w.runs.unshift(r); console.log(`[工作流] ${doc.id} ${w.name} rid=${b.rid || ''} 步骤 ${all.length}`); json(res, 200, { status: 'ok', error: '' }); return;
+      }
+    }
     if (p === '/outline' && req.method === 'POST') {
       if (readonly) { json(res, 403, { error: '只读' }); return; }
       const b = JSON.parse((await readBody(req)).toString('utf8') || '{}'), items = guessOutline(Array.isArray(b.lines) ? b.lines : []);

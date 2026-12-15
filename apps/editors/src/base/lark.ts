@@ -18,7 +18,7 @@
  * 文件里的几张表一起导入成这边的几张数据表；不认识的类型按文本读，并在导入结果里说明。这里不碰 DOM。
  */
 import type { Book, Table } from './book';
-import { COLORS, type Field, type FieldType, type Filter, type FilterOp, type Flow, type Opt, type Rec, type StageCfg, type View, type ViewType } from './model';
+import { COLORS, MAX_GROUPS, MAX_SORTS, groupable, type Field, type FieldType, type Filter, type FilterOp, type Flow, type Opt, type Rec, type Sort, type StageCfg, type View, type ViewType } from './model';
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -192,9 +192,9 @@ const VIEW_TYPES: Record<number, ViewType> = { 1: 'grid', 2: 'kanban', 3: 'form'
 const OP_MAP: Record<string, FilterOp> = { is: 'eq', isNot: 'ne', contains: 'has', doesNotContain: 'nhas', isEmpty: 'empty', isNotEmpty: 'nempty', isGreater: 'gt', isLess: 'lt' };
 
 /** 视图的筛选：条件要同时满足才带得过来（「满足任一」这边没有）；有对不上的字段、条件就整个不要，返回 undefined（调用的地方记进说明） */
-function filtersOf(info: unknown, plans: Map<string, Plan>): Filter[] | undefined {
+function filtersOf(info: unknown, plans: Map<string, Plan>, orOk = false): Filter[] | undefined {
   const conds = arr(obj(info).conditions).filter(isObj);
-  if (conds.length > 1 && str(obj(info).conjunction) === 'or') return undefined;
+  if (conds.length > 1 && str(obj(info).conjunction) === 'or' && !orOk) return undefined;
   const out: Filter[] = [];
   for (const c of conds) {
     const p = plans.get(str(c.fieldId));
@@ -288,13 +288,14 @@ function convertTable(book: LarkBook, tableId: string, notes: ImportNotes, field
     const cols = obj(prop.colInfos);
     const hidden = fields.filter((f) => obj(cols[f.id]).hidden === true).map((f) => f.id);
     if (hidden.length && hidden.length < fields.length) view.hidden = hidden;
-    const s0 = obj(arr(prop.sortInfo)[0]);
-    if (plans.has(str(s0.fieldId))) view.sort = { fid: str(s0.fieldId), dir: s0.desc ? 'desc' : 'asc' };
+    const sorts = (x: unknown, max: number): Sort[] => arr(x).map(obj).filter((y) => plans.has(str(y.fieldId))).slice(0, max).map((y) => ({ fid: str(y.fieldId), dir: y.desc ? 'desc' : 'asc' }));
+    const [s0, ...more] = sorts(prop.sortInfo, MAX_SORTS);
+    if (s0) { view.sort = s0; if (more.length) view.more = more; }
     const g0 = plans.get(str(obj(arr(prop.group)[0]).fieldId));
     if (type === 'kanban') { if (g0 && (g0.field.type === 'select' || g0.field.type === 'stage')) view.group = g0.field.id; }
-    else if (type === 'grid' && g0) notes.groups.push(name);
-    const flts = filtersOf(prop.filterInfo, plans);
-    if (!flts) notes.filters.push(name); else if (flts.length) view.filters = flts;
+    else if (type === 'grid' && g0) { const gs = sorts(prop.group, MAX_GROUPS).filter((x) => groupable(plans.get(x.fid)!.field)); if (gs.length) view.groups = gs; else notes.groups.push(name); }
+    const flts = filtersOf(prop.filterInfo, plans, true);
+    if (!flts) notes.filters.push(name); else if (flts.length) { view.filters = flts; if (flts.length > 1 && str(obj(prop.filterInfo).conjunction) === 'or') view.any = true; }
     views.push(view);
   }
   if (!views.length) views.push({ id: 'v1', name: '表格视图', type: 'grid' });

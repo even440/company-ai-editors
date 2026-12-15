@@ -74,13 +74,13 @@ t('视图：隐藏、排序、筛选、看板', () => {
   assert.deepEqual(v['全流程'].hidden, ['fldOut']); assert.deepEqual(v['全流程'].sort, { fid: 'fldEta', dir: 'asc' });
   assert.deepEqual(v['未签收'].filters, [{ fid: 'fldStage', op: 'eq', val: '装柜', vals: ['装柜', '海运中', '清关'] }]);
   assert.deepEqual(v['Santos 在途'].filters, [{ fid: 'fldPort', op: 'eq', val: 'Santos' }, { fid: 'fldStage', op: 'ne', val: '已签收' }, { fid: 'fldFee', op: 'nempty', val: '' }]);
-  assert.equal(v['任一条件'].filters, undefined); assert.equal(v['看板'].group, 'fldStage', '看板按流程字段分组');
+  assert.equal(v['任一条件'].any, true, '「满足任一条件」带得过来'); assert.ok(v['任一条件'].filters.length > 1); assert.equal(v['全流程'].groups.length, 1, '表格视图的分组带得过来'); assert.equal(v['看板'].group, 'fldStage', '看板按流程字段分组');
   assert.deepEqual(M.visibleRecords(c, v['全流程'], users).map((x) => x.id), ['recC', 'recA', 'recB']);
   assert.deepEqual(M.visibleRecords(c, v['未签收'], users).map((x) => x.id), ['recA', 'recB']);
   assert.deepEqual(M.visibleRecords(c, v['Santos 在途'], users).map((x) => x.id), ['recA'], '三个条件同时满足');
 });
 t('导入结果的说明', () => {
-  assert.deepEqual({ ...notes }, { tables: 2, fields: 34, records: 4, views: 7, asText: ['费用金额', '群', '外部表'], people: ['负责人', '创建人'], attach: ['报关单'], formulas: ['校验'], filters: ['任一条件'], groups: ['全流程'], dropped: ['按钮'] });
+  assert.deepEqual({ ...notes }, { tables: 2, fields: 34, records: 4, views: 7, asText: ['费用金额', '群', '外部表'], people: ['负责人', '创建人'], attach: ['报关单'], formulas: ['校验'], filters: [], groups: [], dropped: ['按钮'] });
 });
 t('存回去再读出来不变（第一张表在最外层，别的在 tables 里）', () => {
   const saved = JSON.parse(JSON.stringify(B.serialize(book)));
@@ -347,4 +347,36 @@ t('视图的行高只认三档、最矮的不存；带换行的文本原样存�
   assert.equal(again.views[0].rowH, 'l'); assert.equal(again.records[0].v.a, '第一行\n第二行');
   assert.equal(M.textOf(c.fields[0], c.records[0].v.a, users), '第一行\n第二行');
 });
+
+/* ---- 分组、填色、统计、多级排序、满足任一条件、谁能完成（2026-12-15） ---- */
+const two = new Map([['u1', { id: 'u1', name: '李娜', dept: '', tint: 'blue' }], ['u2', { id: 'u2', name: '王磊', dept: '', tint: 'red' }]]);
+const tb = M.normalize({ fields: [{ id: 'n', name: '名称', type: 'text' }, { id: 's', name: '状态', type: 'stage', opts: [['待办', 'gray'], ['在做', 'blue'], ['完成', 'green']], flow: { steps: { 待办: { who: ['u'] } } } }, { id: 'u', name: '负责人', type: 'user' }, { id: 'a', name: '金额', type: 'number' }],
+  records: [['r1', '甲', '完成', 'u1', 3], ['r2', '乙', '待办', 'u2', 5], ['r3', '丙', '待办', 'u1', 1], ['r4', '丁', '', '', '']].map(([id, n, s, u, a]) => ({ id, v: { n, s, u, a } })),
+  views: [{ id: 'v1', name: '表', type: 'grid', sort: { fid: 's', dir: 'asc' }, more: [{ fid: 'a', dir: 'desc' }, { fid: '', dir: 'asc' }], groups: [{ fid: 's', dir: 'asc' }, { fid: 'u', dir: 'asc' }, { fid: 'n', dir: 'asc' }, { fid: 'a', dir: 'asc' }],
+    fills: [{ when: { fid: 's', op: 'eq', val: '完成' }, color: 'green', to: 'row' }, { when: { fid: 'a', op: 'gt', val: '2' }, color: 'red', to: 'cell' }, { when: { fid: 'a', op: 'gt', val: '0' }, color: '没有', to: 'row' }], stats: { a: 'sum', s: '不认得' } }] });
+const tv = tb.views[0], R4 = (id) => tb.records.find((x) => x.id === id);
+t('视图的新设置：只留认得的；分组最多三级', () => { assert.equal(tv.groups.length, 3); assert.deepEqual(tv.stats, { a: 'sum' }); assert.equal(M.sortsOf(tv).length, 2); assert.ok(tv.fills.length >= 2); });
+t('多级排序：流程按节点的先后，同一级再按下一级，空的在最后', () => assert.deepEqual(M.visibleRecords(tb, tv, two).map((x) => x.id), ['r2', 'r3', 'r1', 'r4']));
+t('满足任一条件', () => { const fl = [{ fid: 's', op: 'eq', val: '完成' }, { fid: 'a', op: 'eq', val: '5' }]; assert.deepEqual(M.applyFilters(tb, tb.records, fl, two, true).map((x) => x.id), ['r1', 'r2']); assert.deepEqual(M.applyFilters(tb, tb.records, fl, two).map((x) => x.id), []); });
+t('分组：先后按节点，行号接着数，收起来的只剩标题', () => {
+  const g = [{ fid: 's', dir: 'asc' }, { fid: 'u', dir: 'asc' }], rows = M.groupRows(tb, tb.records, g, two, new Set()), show = (l) => l.map((x) => ('g' in x ? `${x.g.level}:${x.g.v || '空'}:${x.g.n}` : x.r.id + x.n));
+  assert.deepEqual(show(rows), ['0:待办:2', '1:u1:1', 'r31', '1:u2:1', 'r22', '0:完成:1', '1:u1:1', 'r13', '0:空:1', '1:空:1', 'r44']);
+  assert.deepEqual(show(M.groupRows(tb, tb.records, g, two, new Set([rows[0].g.key]))).slice(0, 2), ['0:待办:2', '0:完成:1']);
+});
+t('填色：整行的和格子的可以一起；统计', () => { const f = M.fillOf(tb, tv, R4('r1'), two); assert.equal(f.row, 'green'); assert.equal(f.cells.a, 'red'); assert.equal(M.statOf(M.fld(tb, 'a'), tb.records, 'sum', two), '9'); assert.equal(M.statOf(M.fld(tb, 'a'), tb.records, 'empty', two), '1'); });
+t('谁能完成：只有人员字段里的人能往下走', () => { const f = M.fld(tb, 's'); assert.equal(M.stageBlock(tb, f, R4('r3'), '在做', two, 'u1'), null); assert.deepEqual(M.stageBlock(tb, f, R4('r3'), '在做', two, 'u2'), { why: 'who', stage: '待办', fields: ['负责人'] }); });
+
+/* ---- 工作流的定义（wf.ts） ---- */
+const W = await import(ED + 'wf.ts');
+const tabs = [{ ...tb, id: 't1', name: '表' }];
+t('工作流：插入、查找、删除、复制一步；能引用的只有排在前面的、同一条路上的', () => {
+  const f = { id: 'f', do: 'find', table: 't1', conds: { list: [] }, none: 'go' }, i = { id: 'i', do: 'if', conds: { list: [{ src: 'T.s', op: 'eq', val: '完成' }] }, yes: [], no: [] }, m = { id: 'm', do: 'msg', users: ['u1'], groups: [], refs: [], title: '', text: '{{f.#count}}' };
+  let steps = W.insertStep([], '', 0, i); steps = W.insertStep(steps, 'i:yes', 0, f); steps = W.insertStep(steps, 'i:yes', 1, m); steps = W.insertStep(steps, 'i:no', 0, { ...m, id: 'm2' });
+  const def = { trigger: { on: 'button', table: 't1' }, steps };
+  assert.deepEqual(W.sourcesAt(def, tabs, 'm').map((x) => x.id), ['T', 'f']); assert.deepEqual(W.sourcesAt(def, tabs, 'm2').map((x) => x.id), ['T']);
+  assert.deepEqual([...W.problems(def, tabs)], [['m2', 'ref']]); assert.deepEqual([...W.numbered(def)], [['T', 1], ['i', 2], ['f', 3], ['m', 4], ['m2', 5]]);
+  const copy = W.cloneStep(steps[0]); assert.notEqual(copy.yes[0].id, 'f'); assert.equal(copy.yes[1].text, `{{${copy.yes[0].id}.#count}}`);
+  assert.equal(W.findStep(W.removeStep(steps, 'f'), 'f'), null); assert.deepEqual(W.normalizeDef(JSON.parse(JSON.stringify(def))).steps.map((x) => x.id), ['i']);
+});
+t('工作流：每个模板的格式都认得，补上收件人以后没有别的问题', () => { for (const k of ['newMsg', 'stageMsg', 'weekly']) { const d = W.normalizeDef(W.fromTemplate(k, tabs[0], '2026-12-15', { title: (x) => x, added: '', stage: '', due: '', weekly: '' })); for (const s of d.steps) if (s.do === 'msg') s.users = ['u1']; assert.deepEqual([...W.problems(d, tabs)], [], k); } });
 console.log(process.exitCode ? '有失败' : `全部通过（${n} 组）`);

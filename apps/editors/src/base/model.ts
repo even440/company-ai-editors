@@ -5,6 +5,7 @@
 import type { DirectoryUser } from '@cai/bridge';
 import { lang } from '../shell/i18n';
 import { BT } from './i18n';
+import { WT } from './i18n-wf';
 
 /**
  * 字段类型（2026-11-10 用户拿 Lark 导出的货柜表对照，又发了 Lark 的字段类型清单：「这些都需要支持」）。分三组，和 Lark 的清单一样：
@@ -26,9 +27,10 @@ export const AGGS: Agg[] = ['list', 'uniq', 'sum', 'avg', 'min', 'max', 'count',
 export interface LookCond { fid: string; op: FilterOp; src?: string; val?: string }
 /**
  * 流程里一个阶段的设置（照 Lark）：show 是这个阶段要处理的字段（记录弹窗里标出来），need 是流转条件——都满足了才能进入下一个阶段，
- * end 标出结束的阶段：done 是正常走完，stop 是中止（暂停、取消，随时能进）
+ * end 标出结束的阶段：done 是正常走完，stop 是中止（暂停、取消，随时能进）；
+ * who 是谁能完成这个阶段：这条记录的这几个人员字段里填着的人（照 Lark 的「谁可以完成当前节点」），不写是能编辑的人都行
  */
-export interface StageCfg { show?: string[]; need?: Filter[]; end?: 'done' | 'stop' }
+export interface StageCfg { show?: string[]; need?: Filter[]; end?: 'done' | 'stop'; who?: string[] }
 /** 流程字段的设置：strict 是只能一步一步往下走（不能跳），first 是新记录从第一个阶段开始；steps 按选项名记每个阶段的设置 */
 export interface Flow { strict?: boolean; first?: boolean; steps?: Record<string, StageCfg> }
 /**
@@ -38,9 +40,10 @@ export interface Flow { strict?: boolean; first?: boolean; steps?: Record<string
 export interface Assign { fid: string; how: 'val' | 'now' | 'me' | 'next' | 'copy' | 'this' | 'clear'; val?: unknown; from?: string }
 /**
  * 按钮点了做的一件事（照 Lark 的「点击按钮时」自动化）：open 打开地址、set 修改这条记录、add 在某张表里新增一条记录、
+ * flow 跑一条工作流（wf.ts，触发方式是「点击按钮时」的；在宿主的服务器上跑）、
  * msg 发消息（users 成员、groups 群、fields 这条记录里的人员 / 群组字段；text 里的 {字段名} 换成这条记录的值）
  */
-export type Act = { do: 'open'; href: string } | { do: 'set'; set: Assign[] } | { do: 'add'; table: string; set: Assign[] } | { do: 'msg'; users?: string[]; groups?: string[]; fields?: string[]; text: string };
+export type Act = { do: 'open'; href: string } | { do: 'set'; set: Assign[] } | { do: 'add'; table: string; set: Assign[] } | { do: 'msg'; users?: string[]; groups?: string[]; fields?: string[]; text: string } | { do: 'flow'; flow: string };
 export type ViewType = 'grid' | 'kanban' | 'gallery' | 'calendar' | 'form';
 export type FilterOp = 'has' | 'nhas' | 'eq' | 'ne' | 'gt' | 'lt' | 'empty' | 'nempty';
 
@@ -87,13 +90,29 @@ export interface LocVal { addr: string; lat: number; lng: number }
 /** 一个筛选条件。单选、多选字段可以一次选几个值（vals）：「是」「包含」算其中任意一个，「不是」「不包含」要都不是；val 总是第一个值 */
 export interface Filter { fid: string; op: FilterOp; val: string; vals?: string[] }
 export interface Sort { fid: string; dir: 'asc' | 'desc' }
+/** 填色的一条规矩：满足条件的填成什么颜色（COLORS 里的名字） */
+export interface Fill { when: Filter; color: string; to: 'row' | 'cell' }
+/** 统计的算法：有几条填了 / 没填、几种、填了的占多少，数字类的求和、平均、最小、最大 */
+export type Stat = 'filled' | 'empty' | 'unique' | 'rate' | 'sum' | 'avg' | 'min' | 'max';
+export const STATS: Stat[] = ['filled', 'empty', 'unique', 'rate', 'sum', 'avg', 'min', 'max'];
+export const MAX_GROUPS = 3, MAX_SORTS = 5, MAX_FILLS = 20;
 export interface View {
   id: string; name: string; type: ViewType;
   /** 看板按哪个单选字段分组；日历按哪个日期字段排列 */
   group?: string;
   /** 筛选条件，要同时满足（2026-11-10 以前只有一个条件，存在 filter 里，读的时候挪过来） */
   filters?: Filter[];
+  /** 满足任一条件就算（照 Lark 的「所有 / 任一」）；不写是要同时满足 */
+  any?: boolean;
   sort?: Sort | null;
+  /** 排序的第二、第三……级：前一级一样大的再按它排（第一级还是 sort，老的内容不用变） */
+  more?: Sort[];
+  /** 表格视图的分组，从外到里最多 MAX_GROUPS 级；收起来的组不存（每个人自己看自己的） */
+  groups?: Sort[];
+  /** 填色：从上往下第一条满足的起作用；to 是整行还是只这个字段的格子 */
+  fills?: Fill[];
+  /** 表格视图最下面一行的统计：每个字段算什么；没设的字段不算 */
+  stats?: Record<string, Stat>;
   /** 这个视图里隐藏的字段 */
   hidden?: string[];
   /** 表格视图里拖过的列宽（像素），按字段编号放；没拖过的字段按类型用默认宽度（2026-12-10） */
@@ -113,13 +132,13 @@ export const MIN_W = 60, MAX_W = 800;
 export const clampW = (w: number) => Math.max(MIN_W, Math.min(MAX_W, Math.round(w)));
 export interface Content { fields: Field[]; records: Rec[]; views: View[] }
 
-/** 字段类型：[图标, 名称] */
+/** 字段类型：[图标, 名称]。图标在 icons.ts，一种类型一个，不共用（2026-12-15 用户：「现在类型图标都没有」） */
 export const FT: Record<FieldType, [string, string]> = {
-  text: ['text', BT.ft.text], select: ['tag', BT.ft.select], multi: ['listul', BT.ft.multi], user: ['user', BT.ft.user], group: ['users', BT.ft.group], date: ['calendar', BT.ft.date],
-  attach: ['clip', BT.ft.attach], number: ['topic', BT.ft.number], check: ['todo', BT.ft.check], url: ['link', BT.ft.url], formula: ['code', BT.ft.formula], lookup: ['search', BT.ft.lookup],
-  stage: ['flow', BT.ft.stage], button: ['cursor', BT.ft.button], autonum: ['ol', BT.ft.autonum], phone: ['phone', BT.ft.phone], email: ['mail', BT.ft.email], location: ['pin', BT.ft.location],
-  barcode: ['table', BT.ft.barcode], sign: ['pen', BT.ft.sign], progress: ['trend', BT.ft.progress], currency: ['coin', BT.ft.currency], rating: ['star', BT.ft.rating],
-  duplex: ['share', BT.ft.duplex], link: ['arrow', BT.ft.link], creator: ['user', BT.ft.creator], editor: ['user', BT.ft.editor], created: ['clock', BT.ft.created], updated: ['clock', BT.ft.updated],
+  text: ['ft-text', BT.ft.text], select: ['ft-select', BT.ft.select], multi: ['ft-multi', BT.ft.multi], user: ['ft-user', BT.ft.user], group: ['ft-group', BT.ft.group], date: ['ft-date', BT.ft.date],
+  attach: ['ft-attach', BT.ft.attach], number: ['ft-number', BT.ft.number], check: ['ft-check', BT.ft.check], url: ['ft-url', BT.ft.url], formula: ['ft-formula', BT.ft.formula], lookup: ['ft-lookup', BT.ft.lookup],
+  stage: ['ft-stage', BT.ft.stage], button: ['ft-button', BT.ft.button], autonum: ['ft-autonum', BT.ft.autonum], phone: ['ft-phone', BT.ft.phone], email: ['ft-email', BT.ft.email], location: ['ft-location', BT.ft.location],
+  barcode: ['ft-barcode', BT.ft.barcode], sign: ['ft-sign', BT.ft.sign], progress: ['ft-progress', BT.ft.progress], currency: ['ft-currency', BT.ft.currency], rating: ['ft-rating', BT.ft.rating],
+  duplex: ['ft-duplex', BT.ft.duplex], link: ['ft-link', BT.ft.link], creator: ['ft-creator', BT.ft.creator], editor: ['ft-editor', BT.ft.editor], created: ['ft-created', BT.ft.created], updated: ['ft-updated', BT.ft.updated],
 };
 /** 「类型」下拉框里的分组和顺序，照 Lark 的清单 */
 export const TYPE_GROUPS: [string, FieldType[]][] = [
@@ -148,7 +167,9 @@ export const isStampType = (t: FieldType) => t === 'created' || t === 'updated';
 /** 常用币种，排在下拉框最前面；别的代码（导入来的）照样能显示 */
 export const CURRENCIES = ['CNY', 'USD', 'BRL', 'EUR', 'HKD', 'JPY', 'KRW', 'GBP', 'TWD', 'SGD', 'AUD', 'CAD', 'MXN', 'ARS', 'CLP', 'COP', 'PEN'];
 /** 视图类型：[图标, 名称] */
-export const VT: Record<ViewType, [string, string]> = { grid: ['sheet', '表格视图'], kanban: ['kanban', '看板'], gallery: ['grid', '画廊'], calendar: ['calendar', '日历'], form: ['form', '表单'] };
+export const VT: Record<ViewType, [string, string]> = { grid: ['vt-grid', WT.vt.grid], kanban: ['vt-kanban', WT.vt.kanban], gallery: ['vt-gallery', WT.vt.gallery], calendar: ['vt-calendar', WT.vt.calendar], form: ['vt-form', WT.vt.form] };
+/** 视图图标的颜色（.c-* 的名字）：一眼分得出是哪种视图 */
+export const VT_TINT: Record<ViewType, string> = { grid: 'blue', kanban: 'purple', gallery: 'teal', calendar: 'orange', form: 'green' };
 const OP_KEYS: FilterOp[] = ['has', 'nhas', 'eq', 'ne', 'gt', 'lt', 'empty', 'nempty'];
 export const OPS: [FilterOp, string][] = OP_KEYS.map((k) => [k, BT.ops[k]]);
 export const OP_WORD: Record<FilterOp, string> = BT.opWord;
@@ -186,7 +207,8 @@ function flowIn(x: unknown): { flow?: Flow } {
   for (const [name, raw] of Object.entries(isObj(x.steps) ? x.steps : {})) {
     if (!isObj(raw)) continue;
     const show = strs(raw.show), need = (Array.isArray(raw.need) ? raw.need : []).map(filterIn).filter((y): y is Filter => !!y).slice(0, 30);
-    const cfg: StageCfg = { ...(show.length ? { show } : {}), ...(need.length ? { need } : {}), ...(raw.end === 'done' || raw.end === 'stop' ? { end: raw.end } : {}) };
+    const who = strs(raw.who, 20);
+    const cfg: StageCfg = { ...(show.length ? { show } : {}), ...(who.length ? { who } : {}), ...(need.length ? { need } : {}), ...(raw.end === 'done' || raw.end === 'stop' ? { end: raw.end } : {}) };
     if (Object.keys(cfg).length) steps[name] = cfg;
   }
   const flow: Flow = { ...(x.strict === true ? { strict: true } : {}), ...(x.first === true ? { first: true } : {}), ...(Object.keys(steps).length ? { steps } : {}) };
@@ -202,6 +224,7 @@ function actsIn(x: unknown, href: unknown): { acts?: Act[] } {
     if (a.do === 'open' && typeof a.href === 'string' && a.href.trim()) acts.push({ do: 'open', href: a.href.slice(0, 2000) });
     else if (a.do === 'set') acts.push({ do: 'set', set: assignsIn(a.set) });
     else if (a.do === 'add' && typeof a.table === 'string' && a.table) acts.push({ do: 'add', table: a.table, set: assignsIn(a.set) });
+    else if (a.do === 'flow' && typeof a.flow === 'string' && a.flow) acts.push({ do: 'flow', flow: a.flow });
     else if (a.do === 'msg') acts.push({ do: 'msg', users: strs(a.users, 50), groups: strs(a.groups, 10), fields: strs(a.fields, 20), text: String(a.text ?? '').slice(0, 1000) });
   }
   if (!acts.length && typeof href === 'string' && href.trim()) acts.push({ do: 'open', href: href.slice(0, 2000) });
@@ -223,6 +246,12 @@ function widthsIn(x: unknown): { widths?: Record<string, number> } {
   const widths = Object.fromEntries(Object.entries(x).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1])).map(([k, w]) => [k, clampW(w)]));
   return Object.keys(widths).length ? { widths } : {};
 }
+
+const sortsIn = (x: unknown, max: number): Sort[] => (Array.isArray(x) ? x : []).filter(isObj).filter((y) => typeof y.fid === 'string' && y.fid).slice(0, max).map((y) => ({ fid: String(y.fid), dir: y.dir === 'desc' ? 'desc' : 'asc' }));
+const fillsIn = (x: unknown): Fill[] => (Array.isArray(x) ? x : []).filter(isObj).slice(0, MAX_FILLS).flatMap((y) => { const when = filterIn(y.when); return when ? [{ when, color: COLORS.includes(String(y.color)) ? String(y.color) : 'yellow', to: y.to === 'cell' ? 'cell' as const : 'row' as const }] : []; });
+const statsIn = (x: unknown): { stats?: Record<string, Stat> } => { const list = isObj(x) ? Object.entries(x).filter((e): e is [string, Stat] => STATS.includes(e[1] as Stat)) : []; return list.length ? { stats: Object.fromEntries(list) } : {}; };
+/** 空的列表不写进视图 */
+const listIn = <K extends string, T>(k: K, list: T[]) => (list.length ? { [k]: list } as Record<K, T[]> : {});
 
 /** 把宿主给的 content 整理成可用的结构：缺字段的按空内容初始化，坏掉的项丢掉 */
 export function normalize(raw: unknown): Content {
@@ -254,6 +283,8 @@ export function normalize(raw: unknown): Content {
     filters: (Array.isArray(v.filters) ? v.filters : [v.filter]).map(filterIn).filter((x): x is Filter => !!x),
     sort: isObj(v.sort) && typeof v.sort.fid === 'string' ? { fid: v.sort.fid, dir: v.sort.dir === 'desc' ? 'desc' : 'asc' } : null,
     hidden: Array.isArray(v.hidden) ? v.hidden.map(String) : undefined,
+    ...(v.any === true ? { any: true } : {}),
+    ...listIn('more', sortsIn(v.more, MAX_SORTS - 1)), ...listIn('groups', sortsIn(v.groups, MAX_GROUPS)), ...listIn('fills', fillsIn(v.fills)), ...statsIn(v.stats),
     ...widthsIn(v.widths),
     ...(v.rowH === 'm' || v.rowH === 'l' || v.rowH === 'x' ? { rowH: v.rowH } : {}),
   }));
@@ -317,7 +348,7 @@ export function buttonUrl(c: Content, href: string, r: Rec, users: UserMap): str
 
 /* ---------- 流程：一步一步走，流转条件 ---------- */
 /** 这个流程字段有没有设过规矩（没设过的就是一个选项有先后的单选，随便选） */
-export const hasFlow = (f: Field) => f.type === 'stage' && !!f.flow && (!!f.flow.strict || Object.values(f.flow.steps ?? {}).some((x) => x.need?.length || x.end));
+export const hasFlow = (f: Field) => f.type === 'stage' && !!f.flow && (!!f.flow.strict || Object.values(f.flow.steps ?? {}).some((x) => x.need?.length || x.end || x.who?.length));
 /** 一个阶段的流转条件里这条记录还没满足的，写成「字段名 条件」给人看 */
 export function stageMissing(c: Content, f: Field, stage: string, r: Rec, users: UserMap): string[] {
   const out: string[] = [];
@@ -329,7 +360,8 @@ export function stageMissing(c: Content, f: Field, stage: string, r: Rec, users:
  * - 往回退、清空、进入中止的阶段（暂停、取消）随时可以；
  * - 往前走：strict 时只能进下一个阶段（中间隔着的中止阶段不算）；离开的每个阶段的流转条件都要满足
  */
-export function stageBlock(c: Content, f: Field, r: Rec, to: unknown, users: UserMap): { why: 'order'; next: string } | { why: 'need'; stage: string; missing: string[] } | null {
+export type Block = { why: 'order'; next: string } | { why: 'need'; stage: string; missing: string[] } | { why: 'who'; stage: string; fields: string[] };
+export function stageBlock(c: Content, f: Field, r: Rec, to: unknown, users: UserMap, me?: string): Block | null {
   if (!hasFlow(f) || to == null || to === '') return null;
   const opts = (f.opts ?? []).map((o) => o[0]), steps = f.flow?.steps ?? {};
   const cur = opts.indexOf(String(r.v[f.id] ?? '')), j = opts.indexOf(String(to));
@@ -338,9 +370,23 @@ export function stageBlock(c: Content, f: Field, r: Rec, to: unknown, users: Use
   if (cur >= 0 && steps[opts[cur]]?.end === 'stop') return null;
   const live = (i: number) => steps[opts[i]]?.end !== 'stop';
   if (f.flow?.strict) { const next = opts.findIndex((_, i) => i > cur && live(i)); if (next >= 0 && j !== next) return { why: 'order', next: opts[next] }; }
+  if (cur >= 0 && me !== undefined && !stageAllowed(f, r, me)) return { why: 'who', stage: opts[cur], fields: (steps[opts[cur]]?.who ?? []).map((id) => fld(c, id)?.name ?? '').filter(Boolean) };
   // 从现在这个阶段起、到目标之前，路过的每个阶段的流转条件都要满足
   for (let i = Math.max(cur, 0); i < j; i++) { if (!live(i)) continue; const missing = stageMissing(c, f, opts[i], r, users); if (missing.length) return { why: 'need', stage: opts[i], missing }; }
   return null;
+}
+/** 现在这个阶段这个人能不能完成：没限制的、限制的人员字段里有他的可以。没填人的时候谁都完成不了，所以也算限制 */
+export function stageAllowed(f: Field, r: Rec, me: string | undefined): boolean {
+  const who = f.flow?.steps?.[String(r.v[f.id] ?? '')]?.who ?? [];
+  return !who.length || (!!me && who.some((fid) => r.v[fid] === me || (Array.isArray(r.v[fid]) && (r.v[fid] as unknown[]).includes(me))));
+}
+/** 流程的一个节点现在是什么样：走过了、正在、还没到、中止（结束的节点走到了就算走过） */
+export function stageState(f: Field, cur: unknown, i: number): 'done' | 'now' | 'todo' | 'stop' {
+  const opts = (f.opts ?? []).map((o) => o[0]), at = opts.indexOf(String(cur ?? '')), end = f.flow?.steps?.[opts[i]]?.end;
+  if (i === at) return end === 'stop' ? 'stop' : end === 'done' ? 'done' : 'now';
+  // 停在中止的节点：前面走到哪儿了没有记，一律当还没到
+  if (at >= 0 && f.flow?.steps?.[opts[at]]?.end === 'stop') return 'todo';
+  return i < at && end !== 'stop' ? 'done' : 'todo';
 }
 /** 流程的下一个阶段（跳过中止的）；已经在最后了返回 null */
 export function stageNext(f: Field, cur: unknown): string | null {
@@ -425,6 +471,9 @@ const num = (x: unknown) => { const n = typeof x === 'number' ? x : parseFloat(S
 const strictNum = (x: unknown) => (typeof x === 'number' ? (Number.isFinite(x) ? x : null) : /^-?\d+(\.\d+)?$/.test(String(x ?? '').replace(/,/g, '').trim()) ? Number(String(x).replace(/,/g, '')) : null);
 const truthyWord = (s: string) => /^(是|true|1|已|有|yes|y)$/i.test(s.trim());
 
+/** 带时间的日期和只有日期的条件比：只比到那一天（条件里填的是日期框选的「2026-12-15」，格子里是「2026-12-15 10:00」） */
+const dayText = (f: Field, s: string, q: string) => ((f.type === 'date' || isStampType(f.type)) && /^\d{4}-\d{2}-\d{2}$/.test(q) ? s.slice(0, 10) : s);
+
 /** 一条记录是否满足筛选条件 */
 export function matches(f: Field, v: unknown, flt: Filter, users: UserMap): boolean {
   if (flt.op === 'empty') return isEmpty(v);
@@ -435,7 +484,7 @@ export function matches(f: Field, v: unknown, flt: Filter, users: UserMap): bool
     // 两边都是数字按大小比；别的按显示的文字比（日期 YYYY-MM-DD、时间 YYYY-MM-DD HH:mm 刚好可比）。
     // 以前两边都先用 parseFloat 读，「2026-10-31」读成 2026，同一年的日期永远比不出先后
     const a = strictNum(v), b = strictNum(q);
-    const cmp = a != null && b != null ? a - b : textOf(f, v, users).localeCompare(q, 'zh');
+    const cmp = a != null && b != null ? a - b : dayText(f, textOf(f, v, users), q).localeCompare(q, 'zh');
     return flt.op === 'gt' ? cmp > 0 : cmp < 0;
   }
   const exact = flt.op === 'eq' || flt.op === 'ne';
@@ -445,7 +494,7 @@ export function matches(f: Field, v: unknown, flt: Filter, users: UserMap): bool
     if (isUserType(f.type)) { const id = String(v ?? ''), name = userName(users, v); return exact ? id === q || name === q : name.includes(q) || id.includes(q); }
     // 数字类的「等于」按数值比：货币显示成「R$ 1.234,56」，填 1234.56 也要对得上
     if (exact && isNumeric(f.type)) { const a = strictNum(v), b = strictNum(q); if (a != null && b != null) return a === b; }
-    const s = textOf(f, v, users);
+    const s = exact ? dayText(f, textOf(f, v, users), q) : textOf(f, v, users);
     return exact ? s === q : s.includes(q) || (isNumeric(f.type) && String(v).includes(q));
   };
   // 选了几个值：对上其中任意一个就算；「不是」「不包含」反过来，要一个都对不上
@@ -466,31 +515,99 @@ export const filterActive = (flt: Filter | null | undefined): flt is Filter => !
 /** 视图里起作用的筛选条件 */
 export const activeFilters = (v: View) => (v.filters ?? []).filter(filterActive);
 
-/** 留下满足全部条件的记录 */
-export function applyFilters(c: Content, recs: Rec[], filters: Filter[] | undefined, users: UserMap): Rec[] {
+/** 留下满足全部条件（any 是任一条件）的记录 */
+export function applyFilters(c: Content, recs: Rec[], filters: Filter[] | undefined, users: UserMap, any = false): Rec[] {
   const on = (filters ?? []).filter(filterActive).map((flt) => ({ flt, f: fld(c, flt.fid) })).filter((x): x is { flt: Filter; f: Field } => !!x.f);
-  return on.length ? recs.filter((r) => on.every(({ flt, f }) => matchesRec(f, r, flt, users))) : recs;
+  const hit = (r: Rec) => ({ flt, f }: { flt: Filter; f: Field }) => matchesRec(f, r, flt, users);
+  return on.length ? recs.filter((r) => (any ? on.some(hit(r)) : on.every(hit(r)))) : recs;
 }
 
-export function sorted(c: Content, recs: Rec[], sort: Sort | null | undefined, users: UserMap): Rec[] {
-  if (!sort || !sort.fid) return recs;
-  const f = fld(c, sort.fid); if (!f) return recs;
-  const dir = sort.dir === 'desc' ? -1 : 1;
-  const key = (r: Rec) => val(f, r);
-  return recs.slice().sort((a, b) => {
-    const x = key(a), y = key(b);
-    const ex = x == null || x === '', ey = y == null || y === '';
-    if (ex || ey) return ex && ey ? 0 : ex ? 1 : -1; // 空值永远排在最后
+/** 两条记录在一个字段上谁在前；空值永远排在最后 */
+function compareBy(f: Field, dir: 1 | -1, users: UserMap): (a: Rec, b: Rec) => number {
+  return (a, b) => {
+    const x = val(f, a), y = val(f, b);
+    const ex = isEmpty(x) && x !== false, ey = isEmpty(y) && y !== false;
+    if (ex || ey) return ex && ey ? 0 : ex ? 1 : -1;
     // 公式、查找引用算出数字的也按大小排
     if (isNumeric(f.type) || isStampType(f.type) || (typeof x === 'number' && typeof y === 'number')) return ((num(x) ?? 0) - (num(y) ?? 0)) * dir;
     if (f.type === 'attach') return (filesOf(x).length - filesOf(y).length) * dir;
     if (f.type === 'check') return ((x ? 1 : 0) - (y ? 1 : 0)) * dir;
+    // 单选、流程按选项的先后排（照 Lark：流程的「进行中」在「已结束」前面），不在选项里的排在后面
+    if (isChoice(f.type)) { const at = (v: unknown) => { const i = (f.opts ?? []).findIndex((o) => o[0] === v); return i < 0 ? 1e6 : i; }, d = at(x) - at(y); if (d) return d * dir; }
     return textOf(f, x, users).localeCompare(textOf(f, y, users), 'zh') * dir;
-  });
+  };
+}
+/** 按一级或几级排序；字段已经不在的那一级跳过 */
+export function sorted(c: Content, recs: Rec[], sort: Sort | Sort[] | null | undefined, users: UserMap): Rec[] {
+  const by = (Array.isArray(sort) ? sort : sort ? [sort] : []).map((x) => { const f = fld(c, x.fid); return f ? compareBy(f, x.dir === 'desc' ? -1 : 1, users) : null; }).filter((x): x is (a: Rec, b: Rec) => number => !!x);
+  return by.length ? recs.slice().sort((a, b) => { for (const f of by) { const d = f(a, b); if (d) return d; } return 0; }) : recs;
+}
+/** 视图的各级排序 */
+export const sortsOf = (v: View): Sort[] => (v.sort ? [v.sort, ...(v.more ?? [])] : []);
+export const sortPatch = (list: Sort[]): Partial<View> => ({ sort: list[0] ?? null, more: list.length > 1 ? list.slice(1) : undefined });
+
+/* ---------- 分组、填色、统计（照 Lark 的表格视图） ---------- */
+/** 能拿来分组的字段：值是图片、按钮这些的不行 */
+export const groupable = (f: Field) => !['attach', 'sign', 'button'].includes(f.type);
+/** 一组：key 是从最外层到这一层的值连起来的（收起哪些组就记它），v 是这一层的值（没填是空的），n 是组里几条 */
+export interface Group { key: string; level: number; f: Field; v: unknown; n: number }
+export type Row = { g: Group } | { r: Rec; n: number };
+/**
+ * 把排好序的记录分成组，摊平成一行一行的（组的标题也占一行）。收起来的组只留标题。
+ * 组的先后按分组字段的大小排（没填的在最后），组里的记录保持原来的先后
+ */
+export function groupRows(c: Content, recs: Rec[], groups: Sort[] | undefined, users: UserMap, closed: ReadonlySet<string>): Row[] {
+  const by = (groups ?? []).map((g) => ({ f: fld(c, g.fid), g })).filter((x): x is { f: Field; g: Sort } => !!x.f && groupable(x.f)).slice(0, MAX_GROUPS);
+  if (!by.length) return recs.map((r, i) => ({ r, n: i + 1 }));
+  const keyOf = (f: Field, r: Rec) => { const v = val(f, r); return isEmpty(v) && v !== false ? '' : textOf(f, v, users); };
+  const list = sorted(c, recs, by.map((x) => x.g), users), out: Row[] = [];
+  let n = 0;
+  const walk = (part: Rec[], level: number, prefix: string) => {
+    if (level >= by.length) { for (const r of part) out.push({ r, n: ++n }); return; }
+    const f = by[level].f;
+    for (let i = 0; i < part.length;) {
+      const k = keyOf(f, part[i]); let j = i + 1; while (j < part.length && keyOf(f, part[j]) === k) j++;
+      const key = `${prefix}${f.id}:${k}\u0001`, v = val(f, part[i]);
+      out.push({ g: { key, level, f, v: isEmpty(v) && v !== false ? '' : v, n: j - i } });
+      if (!closed.has(key)) walk(part.slice(i, j), level + 1, key); else n += j - i;
+      i = j;
+    }
+  };
+  walk(list, 0, '');
+  return out;
+}
+/** 一条记录填什么颜色：row 是整行的，cells 是某几个字段的格子。从上往下第一条满足的算 */
+export function fillOf(c: Content, v: View, r: Rec, users: UserMap): { row?: string; cells?: Record<string, string> } {
+  const out: { row?: string; cells?: Record<string, string> } = {};
+  for (const x of v.fills ?? []) {
+    const f = fld(c, x.when.fid); if (!f || !filterActive(x.when)) continue;
+    if (x.to === 'row' ? out.row : out.cells?.[f.id]) continue;
+    if (!matchesRec(f, r, x.when, users)) continue;
+    if (x.to === 'row') out.row = x.color; else (out.cells ??= {})[f.id] = x.color;
+  }
+  return out;
+}
+/** 一个字段能用哪些统计：求和、平均这些只有数字类（和算出数字的公式、查找引用）有 */
+export const statsFor = (f: Field): Stat[] => (f.type === 'button' ? [] : (isNumeric(f.type) && f.type !== 'autonum') || f.type === 'formula' || f.type === 'lookup' ? STATS : STATS.slice(0, 4));
+/** 算一列的统计，写成给人看的样子；没东西可算是空的 */
+export function statOf(f: Field, recs: Rec[], stat: Stat, users: UserMap): string {
+  const vals = recs.map((r) => (f.type === 'text' && isEmpty(val(f, r)) && imgsOf(f, r).length ? '🖼' : val(f, r))), has = vals.filter((v) => !isEmpty(v));
+  switch (stat) {
+    case 'filled': return String(has.length);
+    case 'empty': return String(vals.length - has.length);
+    case 'unique': return String(new Set(has.map((v) => textOf(f, v, users))).size);
+    case 'rate': return vals.length ? `${Math.round((has.length / vals.length) * 1000) / 10}%` : '';
+    default: {
+      const ns = has.map((v) => strictNum(v)).filter((x): x is number => x != null); if (!ns.length) return '';
+      const sum = ns.reduce((a, b) => a + b, 0);
+      const x = stat === 'sum' ? sum : stat === 'avg' ? sum / ns.length : stat === 'min' ? Math.min(...ns) : Math.max(...ns);
+      return fmtNumber(f, stat === 'avg' && f.dec == null && f.type !== 'currency' ? Math.round(x * 100) / 100 : parseFloat(x.toPrecision(12)));
+    }
+  }
 }
 
 /** 某个视图里能看到的记录：先筛选再排序 */
-export const visibleRecords = (c: Content, v: View, users: UserMap) => sorted(c, applyFilters(c, c.records, v.filters, users), v.sort, users);
+export const visibleRecords = (c: Content, v: View, users: UserMap) => sorted(c, applyFilters(c, c.records, v.filters, users, v.any), sortsOf(v), users);
 
 export const filterDesc = (c: Content, flt: Filter | null | undefined) => { const f = flt && fld(c, flt.fid); return f && filterActive(flt) ? `${f.name} ${OP_WORD[flt.op]}${opNoVal(flt.op) ? '' : ' ' + filterVals(flt).join(' / ')}` : ''; };
 /** 能在筛选条里直接勾选项的字段：单选、多选 */
