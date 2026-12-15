@@ -13,6 +13,7 @@ import { InterceptorEffectEnum, type FUniver } from '@univerjs/presets';
 import { IconManager, INTERCEPTOR_POINT, SheetInterceptorService, type FWorkbook } from '@univerjs/preset-sheets-core';
 import { COMMENT_QUOTE_MAX, type CommentAnchor, type CommentItem, type EditorToHost, type SheetCommentAnchor } from '@cai/bridge';
 import { ICONS } from '../shell/icons';
+import { T } from './i18n';
 
 /** 停下来多久以后报找不到的评论和挪过的锚点 */
 const SETTLE = 1000;
@@ -177,7 +178,7 @@ export class SheetComments {
     const wb = this.wb;
     if (!wb || !this.enabled) return false;
     const ws = wb.getActiveSheet(), range = ws.getSelection()?.getActiveRange();
-    if (!range) { this.toast('先选中要评论的格子'); return false; }
+    if (!range) { this.toast(T.pickCells); return false; }
     const row = range.getRow(), col = range.getColumn(), endRow = range.getLastRow(), endCol = range.getLastColumn();
     let quote = '';
     try {
@@ -197,7 +198,7 @@ export class SheetComments {
     try {
       // Univer 1.x 的菜单图标从 IconManager 取（文档里说的 registerComponent 管不到菜单图标）
       this.univer.__getInjector().get(IconManager).register(MENU_ICON, CommentIcon);
-      const item = (id: string) => ({ id, title: '评论', tooltip: '评论选中的格子（Ctrl+Alt+M，Mac 上 ⌘+⌥+M）', icon: MENU_ICON, action: () => { this.create(); } });
+      const item = (id: string) => ({ id, title: T.comment, tooltip: T.commentTip, icon: MENU_ICON, action: () => { this.create(); } });
       // 右键菜单（格子、行头、列头都有）和「开始」工具栏的最后一组
       this.api.createMenu(item('cai.comment.context')).appendTo('contextMenu.others');
       this.api.createMenu(item('cai.comment.ribbon')).appendTo('ribbon.start.others');

@@ -5,7 +5,7 @@
 | 组件 | 许可证 | 用途 |
 |---|---|---|
 | PPTist（pipipi-pikachu） | AGPL-3.0 | 幻灯片编辑器，`apps/slides` 是它的 fork，修改见该目录的 CHANGES.md |
-| Univer | Apache-2.0 | 表格 |
+| Univer（核心和官方的开源插件） | Apache-2.0 | 表格：核心、查找替换、筛选、排序、数据验证、条件格式、链接、图片、批注、表格样式 |
 | Tiptap、ProseMirror | MIT | 文档 |
 | Yjs、y-websocket、y-prosemirror | MIT | 文档实时协同 |
 | Excalidraw | MIT | 画板 |

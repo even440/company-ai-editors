@@ -5,26 +5,33 @@
  * 评论（comments.tsx）：comments / comment-focus / comment-pending 交给 SheetComments，评论不改格子、不保存，只读也能评论。
  */
 import { useEffect, useRef, useState } from 'react';
-import { CommandType, LocaleType, createUniver, defaultTheme, mergeLocales, type FUniver, type IWorkbookData } from '@univerjs/presets';
-import { UniverSheetsCorePreset, WorkbookPermissionService, type FWorkbook } from '@univerjs/preset-sheets-core';
-import zhCN from '@univerjs/preset-sheets-core/locales/zh-CN';
-import { UniverSheetsFindReplacePreset } from '@univerjs/preset-sheets-find-replace';
-import findZhCN from '@univerjs/preset-sheets-find-replace/locales/zh-CN';
+import { CommandType, createUniver, defaultTheme, type FUniver, type IWorkbookData } from '@univerjs/presets';
+import { WorkbookPermissionService, type FWorkbook } from '@univerjs/preset-sheets-core';
 import { safeName, type Live, type Session } from '@cai/bridge';
 import { useHost, useTheme } from '../shell/session';
 import { Icon, Toaster, toast } from '../shell/ui';
 import { SheetComments } from './comments';
 import { centerMerged, csvBlob, emptyWorkbook, fromSheetJS, isWorkbookData, lastRowOf, plainOf, readSpreadsheet, withRoom, xlsxBlob } from './convert';
 import { applyCells, cellChanges } from './live';
+import { T } from './i18n';
+import { ImageStore } from './images';
+import type { SheetLocale } from './locales';
 import { centerOnMerge, mergeInContextMenu } from './merge';
+import { sheetPresets } from './plugins';
+import { readExtras } from './xlsx';
+import { packResources, unpackResources } from './resources';
+import { SheetTools, ToolDialogs, type ToolDialog } from './tools';
 
-/** 这些 mutation 不改内容（渲染时算行高、过滤器脏标记、权限点、空操作），不算改动 */
+/** 改内容的 mutation 编号的前缀：格子、行列、筛选、条件格式、备注、图片是 sheet.mutation.，链接是 sheets.mutation.，下拉列表 / 数据验证是 data-validation.mutation. */
+const CHANGE = /^(sheets?|data-validation)\.mutation\./;
+/** 这些 mutation 不改内容（渲染时算行高、过滤器脏标记、权限点、展开收起备注、空操作），不算改动 */
 const NOT_A_CHANGE = new Set([
   'sheet.mutation.empty',
   'sheet.mutation.set-worksheet-row-auto-height',
   'sheet.mutation.mark-dirty-filter-change',
   'sheet.mutation.set-worksheet-permission-points',
   'sheet.mutation.data-validation-formula-mark-dirty',
+  'sheet.mutation.toggle-note-popup',
 ]);
 
 /** 宿主插入的 HTML 变成多行文字：段落、换行当行，单元格当制表符 */
@@ -53,9 +60,10 @@ function appendText(wb: FWorkbook, text: string) {
   sh.getRange(start, 0).activate();
 }
 
-export function SheetEditor({ session: s }: { session: Session }) {
+export function SheetEditor({ session: s, locale }: { session: Session; locale: SheetLocale }) {
   const box = useRef<HTMLDivElement>(null);
-  const inst = useRef<FUniver | null>(null), cmtRef = useRef<SheetComments | null>(null);
+  const inst = useRef<FUniver | null>(null), cmtRef = useRef<SheetComments | null>(null), toolsRef = useRef<SheetTools | null>(null);
+  const [dialog, setDialog] = useState<ToolDialog | null>(null);
   const [ro, setRo] = useState(s.readonly);
   const [busy, setBusy] = useState<string | null>(null);
   /** 宿主发过 comments（支持评论）以后，只读提示条上出「评论」按钮：只读时 Univer 的右键菜单不出来 */
@@ -65,14 +73,13 @@ export function SheetEditor({ session: s }: { session: Session }) {
   useEffect(() => {
     const el = box.current;
     if (!el) return;
+    const images = new ImageStore(s.client, () => toast(T.imageFailed));
     const { univer, univerAPI: api } = createUniver({
-      locale: LocaleType.ZH_CN,
-      locales: { [LocaleType.ZH_CN]: mergeLocales(zhCN, findZhCN) },
+      locale: locale.type,
+      locales: { [locale.type]: locale.dict },
       theme: defaultTheme,
       darkMode: s.theme === 'dark',
-      // 查找替换（用户 2026-11-27：「表格格式，快捷键 command+f 不可搜索」——格子是画在画布上的，浏览器自带的查找找不到）：
-      // ⌘F / Ctrl+F 查找，面板里「替换 / 高级查找」能替换；只读时替换被工作簿权限挡住（提示「替换失败」，格子不变、不保存）
-      presets: [UniverSheetsCorePreset({ container: el }), UniverSheetsFindReplacePreset()],
+      presets: sheetPresets(el, images),
     });
     inst.current = api;
     // 开发时把 API 挂到 window 上，截图脚本和控制台调试用；正式构建里没有
@@ -84,15 +91,17 @@ export function SheetEditor({ session: s }: { session: Session }) {
     if (c0) { cmt.setItems(c0.items); setCmtOn(true); }
     if (p0) cmt.setPending(p0.anchor);
     if (f0) cmt.focus(f0.cid);
+    const tools = new SheetTools(univer, api, () => s.readonly, setDialog);
+    toolsRef.current = tools;
     let disposed = false;
     // 工作簿刚建好的一小段时间里，Univer 自己会跑一些 mutation（算公式、量行高），不算改动
     let settling = true;
     const snapshot = () => {
-      const data: IWorkbookData = { ...api.getActiveWorkbook()!.save(), name: s.doc.title };
+      const data: IWorkbookData = { ...unpackResources(api.getActiveWorkbook()!.save()), name: s.doc.title };
       return { content: data, plain: plainOf(data) };
     };
     api.addEvent(api.Event.CommandExecuted, (e) => {
-      if (settling || e.type !== CommandType.MUTATION || !e.id.startsWith('sheet.mutation.') || NOT_A_CHANGE.has(e.id)) return;
+      if (settling || e.type !== CommandType.MUTATION || !CHANGE.test(e.id) || NOT_A_CHANGE.has(e.id)) return;
       if (e.options?.fromCollab || e.options?.fromChangeset) return;
       s.markDirty(snapshot);
     });
@@ -119,9 +128,9 @@ export function SheetEditor({ session: s }: { session: Session }) {
     const load = (data: IWorkbookData) => {
       settling = true;
       // 行列补到铺满屏幕（按屏幕宽度算，窗口以后拉大也够）；合并的格子没设过对齐的居中
-      const wb = api.createWorkbook(centerMerged(withRoom(data, Math.max(el.clientWidth, window.screen?.width ?? 0))));
+      const wb = api.createWorkbook(packResources(centerMerged(withRoom(data, Math.max(el.clientWidth, window.screen?.width ?? 0)))));
       permissionInit ??= watchPermissionInit();
-      if (!mergeCenter) mergeInContextMenu(api);
+      if (!mergeCenter) { mergeInContextMenu(api); tools.install(); }
       mergeCenter ??= centerOnMerge(univer);
       cmt.attach(wb);
       // 第一次装好、Univer 自己的改动跑完以后接上「别人的改动合并进来」：这时的样子算和服务器一致
@@ -159,7 +168,7 @@ export function SheetEditor({ session: s }: { session: Session }) {
         const next = isWorkbookData(content) ? content : fallback();
         const wb = api.getActiveWorkbook();
         if (!wb) { load(next); return; }
-        const changes = cellChanges(wb.save(), next);
+        const changes = cellChanges(unpackResources(wb.save()), unpackResources(next));
         if (changes) applyCells(univer, wb.getId(), changes); else recreate(next);
       },
       busy: () => !!api.getActiveWorkbook()?.isCellEditing(),
@@ -168,12 +177,15 @@ export function SheetEditor({ session: s }: { session: Session }) {
     void (async () => {
       const f = s.doc.importFile;
       if (!f) { load(isWorkbookData(s.doc.content) ? s.doc.content : fallback()); return; }
-      setBusy(`正在导入 ${f.name}…`);
+      setBusy(T.importing(f.name));
       let loaded = false; // 保存那一步失败时不要再建一次工作簿
       try {
         const res = await fetch(s.client.assetUrl(f.id));
-        if (!res.ok) throw new Error(`下载源文件失败（${res.status}）`);
-        const data = fromSheetJS(readSpreadsheet(await res.arrayBuffer()), s.docId, s.doc.title);
+        if (!res.ok) throw new Error(T.downloadFailed(res.status));
+        const buf = await res.arrayBuffer();
+        // 样式读坏了不耽误内容进来
+        const extras = await readExtras(buf).catch((e: unknown) => { console.error(e); return null; });
+        const data = fromSheetJS(readSpreadsheet(buf), s.docId, s.doc.title, extras);
         if (disposed) return;
         load(data);
         loaded = true;
@@ -183,17 +195,17 @@ export function SheetEditor({ session: s }: { session: Session }) {
           await s.client.imported();
           s.send({ type: 'imported', title: s.doc.title });
         }
-        toast(`已导入 ${f.name}`);
+        toast(T.imported(f.name));
       } catch (e) {
         if (disposed) return;
-        const message = e instanceof Error ? e.message : '导入失败';
+        const message = e instanceof Error ? e.message : '';
         if (!loaded) load(isWorkbookData(s.doc.content) ? s.doc.content : fallback());
-        toast(`导入失败：${message}`);
-        s.send({ type: 'error', message: `导入失败：${message}` });
+        toast(T.importFailed(message));
+        s.send({ type: 'error', message: T.importFailed(message) });
       } finally { if (!disposed) setBusy(null); }
     })();
 
-    return () => { disposed = true; inst.current = null; cmtRef.current = null; cmt.dispose(); permissionInit?.unsubscribe(); mergeCenter?.dispose(); univer.dispose(); };
+    return () => { disposed = true; inst.current = null; cmtRef.current = null; tools.dispose(); toolsRef.current = null; cmt.dispose(); permissionInit?.unsubscribe(); mergeCenter?.dispose(); univer.dispose(); };
   }, [s]);
 
   // 主题跟着宿主：Univer 自带深色模式；评论标记的颜色也重新取
@@ -209,11 +221,11 @@ export function SheetEditor({ session: s }: { session: Session }) {
     if (!api || !wb) return;
     if (m.type === 'export') {
       const data = wb.save(), name = safeName(s.doc.title);
-      if (m.format === 'xlsx') s.download(xlsxBlob(data), `${name}.xlsx`);
+      if (m.format === 'xlsx') xlsxBlob(data).then((b) => s.download(b, `${name}.xlsx`)).catch((e: unknown) => { console.error(e); toast(T.exportFailed); s.exportFailed(); });
       else if (m.format === 'csv') s.download(csvBlob(data, wb.getActiveSheet().getSheetId()), `${name}.csv`);
-      else { toast(`不支持导出为 ${m.format}`); s.exportFailed(); }
+      else { toast(T.exportUnsupported(m.format)); s.exportFailed(); }
     } else if (m.type === 'insert') {
-      if (s.readonly) { toast('只读，不能插入'); return; }
+      if (s.readonly) { toast(T.readonlyInsert); return; }
       appendText(wb, m.text ?? (m.html ? htmlToText(m.html) : ''));
     } else if (m.type === 'readonly') {
       s.doc.readonly = m.value;
@@ -231,14 +243,15 @@ export function SheetEditor({ session: s }: { session: Session }) {
     <div className="ed sh-ed">
       {ro ? (
         <div className="sh-ro" role="status">
-          <Icon name="lock" /><b>只读</b><span>这份表格只能查看，不能修改{cmtOn ? '；可以选中格子加评论' : ''}</span>
-          {cmtOn ? <button type="button" className="btn sm" title="评论选中的格子（Ctrl+Alt+M，Mac 上 ⌘+⌥+M）" onClick={() => cmtRef.current?.create()}><Icon name="chat" />评论</button> : null}
+          <Icon name="lock" /><b>{T.readonly}</b><span>{T.readonlyText}{cmtOn ? T.readonlyComment : ''}</span>
+          {cmtOn ? <button type="button" className="btn sm" title={T.commentTip} onClick={() => cmtRef.current?.create()}><Icon name="chat" />{T.comment}</button> : null}
         </div>
       ) : null}
       <div className="sh-wrap">
         <div className="sh-univer" ref={box} />
-        {busy ? <div className="sh-busy"><span className="spin" role="status" aria-label="加载中" /><span>{busy}</span></div> : null}
+        {busy ? <div className="sh-busy"><span className="spin" role="status" aria-label={T.loading} /><span>{busy}</span></div> : null}
       </div>
+      {toolsRef.current ? <ToolDialogs dialog={dialog} tools={toolsRef.current} onClose={() => setDialog(null)} /> : null}
       <Toaster />
     </div>
   );
