@@ -4,24 +4,31 @@
  * 视图里的筛选 / 排序 / 隐藏也在内容里，所以切回来还在。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChatGroup, Session } from '@cai/bridge';
+import type { ChatGroup, FlowRow, Session } from '@cai/bridge';
+import { listSep } from '../shell/i18n';
 import { useHost, useTheme } from '../shell/session';
-import { Confirm, Icon, TT, Toaster, Toolbar, cx, toast } from '../shell/ui';
+import { Confirm, Icon, Toaster, Toolbar, TT, cx, toast } from '../shell/ui';
 import * as B from './book';
-import { BaseCtx, MenuItem, Picker, Popover } from './cells';
+import { BaseCtx, MenuItem, Popover } from './cells';
 import { exportXlsx } from './export';
 import { GridView } from './GridView';
+import { FillPanel, FilterBar, LevelsPanel } from './conds';
+import './icons';
 import { BT } from './i18n';
+import { WT } from './i18n-wf';
 import { LarkError, convertLark, readLark, type ImportNotes } from './lark';
-import { FieldModal, FieldsModal, ImportResultModal, RecordModal, TableModal, ViewModal, type FieldSpec } from './modals';
+import { FieldModal, FieldsModal, ImportResultModal, TableModal, ViewModal, type FieldSpec } from './modals';
 import * as M from './model';
+import { PickList, fieldItem } from './pickers';
+import { RecordPanel, type RecTab } from './record';
 import { CalendarView, FormView, GalleryView, KanbanView } from './views';
+import { FlowsView } from './flows';
 import './style.css';
 
-type ModalState = null | { kind: 'rec'; rid: string } | { kind: 'field'; field?: M.Field; at?: number } | { kind: 'fields' } | { kind: 'view'; view?: M.View } | { kind: 'delView'; view: M.View } | { kind: 'delField'; field: M.Field }
+type ModalState = null | { kind: 'field'; field?: M.Field; at?: number } | { kind: 'fields' } | { kind: 'view'; view?: M.View } | { kind: 'delView'; view: M.View } | { kind: 'delField'; field: M.Field }
   | { kind: 'table'; table?: B.Table } | { kind: 'delTable'; table: B.Table };
 type Pt = { x: number; y: number };
-type MenuState = null | { kind: 'field'; f: M.Field; at: Pt } | { kind: 'view'; v: M.View; at: Pt } | { kind: 'table'; t: B.Table; at: Pt } | { kind: 'rowh'; at: Pt };
+type MenuState = null | { kind: 'field'; f: M.Field; at: Pt } | { kind: 'view'; v: M.View; at: Pt } | { kind: 'table'; t: B.Table; at: Pt } | { kind: 'rowh' | 'sort' | 'group' | 'fill' | 'kgroup'; at: Pt };
 const stripHtml = (h: string) => { const d = document.createElement('div'); d.innerHTML = h; return d.textContent ?? ''; };
 
 export function BaseEditor({ session: s }: { session: Session }) {
@@ -44,6 +51,10 @@ export function BaseEditor({ session: s }: { session: Session }) {
   const [title, setTitle] = useState(s.doc.title);
   const [filterOn, setFilterOn] = useState(() => M.activeFilters(view).length > 0);
   const [modal, setModal] = useState<ModalState>(null);
+  /** 右侧打开着的那条记录、看的是哪一页（翻上一条 / 下一条时页不变） */
+  const [side, setSide] = useState<string | null>(null), [tab, setTab] = useState<RecTab>('info');
+  /** 工作流：名单（null 是宿主不支持）、是不是正开着工作流那一页 */
+  const [flows, setFlows] = useState<FlowRow[] | null>([]), [flowsOn, setFlowsOn] = useState(false);
   /** 导入：正在读文件时的提示、导入完的说明 */
   const [busy, setBusy] = useState<string | null>(null);
   const [imported, setImported] = useState<ImportNotes | null>(null);
@@ -58,6 +69,8 @@ export function BaseEditor({ session: s }: { session: Session }) {
   }, [s]);
   const loadGroups = useCallback(() => { s.client.groups().then((r) => { const m = new Map(r.groups.map((g) => [g.id, g.name])); M.setResolvers({ group: (id) => m.get(id) ?? null }); setGroups(r.groups); }).catch(() => { /* 没有群名单就只显示编号 */ }); }, [s]);
   useEffect(loadGroups, [loadGroups]);
+  const loadFlows = useCallback(() => s.client.flows().then((r) => setFlows(r ? r.flows : null)), [s]);
+  useEffect(() => { loadFlows().catch(() => { /* 打开工作流那一页时会再取、再报错 */ }); }, [loadFlows]);
 
   /** 所有改动都走这里：只读时只改界面不保存 */
   const commitBook = useCallback((fn: (b: B.Book) => B.Book) => {
@@ -126,7 +139,7 @@ export function BaseEditor({ session: s }: { session: Session }) {
     const f = cur().fields.find((x) => x.id === fid), r = cur().records.find((x) => x.id === rid);
     if (M.isLink(f?.type)) { commitBook((b) => B.setLink(b, tidRef.current, rid, fid, M.idsOf(v), me)); return; }
     // 流程：要一步一步走、流转条件没满足的不让改，说清楚还差什么
-    if (f?.type === 'stage' && r) { const block = M.stageBlock(cur(), f, r, v, usersRef.current); if (block) { toast(blockText(block)); return; } }
+    if (f?.type === 'stage' && r) { const block = M.stageBlock(cur(), f, r, v, usersRef.current, me ?? ''); if (block) { toast(blockText(block)); return; } }
     commit((c) => ({ ...c, records: c.records.map((r) => (r.id === rid ? { ...r, v: { ...r.v, [fid]: v }, ut: Date.now(), ...(me ? { ub: me } : {}) } : r)) }));
   }, [commit, commitBook, me]); // eslint-disable-line react-hooks/exhaustive-deps
   /** 文本格子里贴的图片（存法见 model.ts 的 imgsOf）：接在后面 / 按文件编号去掉。都按记录现在的样子改，图片传完时格子里的字改过了也不会被盖掉 */
@@ -139,7 +152,8 @@ export function BaseEditor({ session: s }: { session: Session }) {
   // imgs：表单里文本字段贴的图片，跟着这条新记录
   const addRec = useCallback((preset: Record<string, unknown> = {}, imgs?: Record<string, M.FileVal[]>) => { const id = M.uid('r'); commit((c) => { const { rec, fields } = M.newRecord(c, id, preset, me); const full = Object.entries(imgs ?? {}).reduce((r, [fid, files]) => (M.fld(c, fid)?.type === 'text' ? M.withImgs(r, fid, files) : r), rec); return { ...c, fields, records: [...c.records, full] }; }); return id; }, [commit, me]);
   const delRec = useCallback((rid: string) => commit((c) => ({ ...c, records: c.records.filter((r) => r.id !== rid) })), [commit]);
-  const openRec = useCallback((rid: string) => setModal({ kind: 'rec', rid }), []);
+  /** 打开一条记录；tab 不给就是上次看的那一页 */
+  const openRec = useCallback((rid: string, t?: RecTab) => { if (t) setTab(t); setSide(rid); }, []);
   /**
    * 右键菜单「向上 / 向下插入 N 行」：在这条记录的前面 / 后面插进几条空记录（记录在内容里的先后就是没排序时显示的先后）。
    * 视图有排序时新记录排在排序决定的位置、有筛选时可能看不到，这两种情况说一声，免得以为没插进去
@@ -154,9 +168,9 @@ export function BaseEditor({ session: s }: { session: Session }) {
       records.splice(at < 0 ? records.length : at + (below ? 1 : 0), 0, ...made);
       return { ...c, fields, records };
     });
-    const c = cur(), v = c.views.find((x) => x.id === view.id) ?? view, shown = new Set(M.visibleRecords(c, v, usersRef.current).map((r) => r.id));
+    const c = cur(), v = c.views.find((x) => x.id === view.id) ?? view, sorts = M.sortsOf(v), shown = new Set(M.visibleRecords(c, v, usersRef.current).map((r) => r.id));
     if (ids.some((id) => !shown.has(id))) toast(BT.insHidden(n));
-    else if (v.sort) toast(BT.insSorted(n, M.fld(c, v.sort.fid)?.name ?? ''));
+    else if (sorts.length) toast(BT.insSorted(n, sorts.map((x) => M.fld(c, x.fid)?.name ?? '').filter(Boolean).join(listSep)));
   };
   /** 右键菜单「向左 / 向右插入 N 列」：在这个字段旁边插进几个文本字段，名字是没用过的「字段 N」；要改名、改类型点表头 */
   const insertFields = (fid: string, right: boolean, n: number) => {
@@ -170,7 +184,8 @@ export function BaseEditor({ session: s }: { session: Session }) {
   };
   /** 拖表头的竖线调了列宽：存在视图里，换个视图是各自的宽度；null 是回到默认 */
   const setWidth = (fid: string, w: number | null) => { const widths = { ...(view.widths ?? {}) }; if (w == null) delete widths[fid]; else widths[fid] = M.clampW(w); patchView(view.id, { widths: Object.keys(widths).length ? widths : undefined }); };
-  const addAndOpen = (preset?: Record<string, unknown>) => { if (ro) return; openRec(addRec(preset)); };
+  const setStat = (fid: string, k: M.Stat | null) => { const stats = { ...(view.stats ?? {}) }; if (k) stats[fid] = k; else delete stats[fid]; patchView(view.id, { stats: Object.keys(stats).length ? stats : undefined }); };
+  const addAndOpen = (preset?: Record<string, unknown>) => { if (ro) return; openRec(addRec(preset), 'info'); };
 
   /* ---------- 字段 ---------- */
   /** 弹窗里填的变成字段：只留这种类型用得上的设置 */
@@ -228,7 +243,7 @@ export function BaseEditor({ session: s }: { session: Session }) {
       // 顺着这个关联字段的查找引用变成文本，留下现在的字
       fields: c.fields.filter((x) => x.id !== f.id).map((x) => (x.type === 'lookup' && x.via === f.id ? { id: x.id, name: x.name, type: 'text' as const } : x)),
       records: c.records.map((r) => { const v = { ...r.v }; delete v[f.id]; return M.withImgs({ ...r, v }, f.id, []); }),
-      views: c.views.map((v) => ({ ...v, hidden: v.hidden?.filter((x) => x !== f.id), filters: v.filters?.filter((x) => x.fid !== f.id), sort: v.sort?.fid === f.id ? null : v.sort, group: v.group === f.id ? undefined : v.group, widths: v.widths && f.id in v.widths ? Object.fromEntries(Object.entries(v.widths).filter(([k]) => k !== f.id)) : v.widths })),
+      views: c.views.map((v) => dropFromView(v, f.id)),
     })));
   };
   const hideField = (fid: string, hidden: boolean) => patchView(view.id, { hidden: hidden ? [...(view.hidden ?? []), fid] : (view.hidden ?? []).filter((x) => x !== fid) });
@@ -250,7 +265,11 @@ export function BaseEditor({ session: s }: { session: Session }) {
     if (res.error) { toast(blockText(res.error)); return; }
     if (res.book !== ref.current) commitBook(() => res.book);
     for (const url of res.open) window.open(url, '_blank', 'noopener');
-    if (!res.msgs.length) { if (res.did && !res.open.length) toast(BT.btnDone); return; }
+    // 工作流在宿主的服务器上跑：先把改动存下去，它读到的才是改完的；它改的表会像别人改了一样合并进来
+    if (res.flows.length) void s.flush().then(async () => {
+      for (const id of res.flows) { const out = await s.client.runFlow(id, { rid, button: true }); toast(out.status === 'fail' ? WT.flowFail + out.error : out.status === 'stop' ? WT.flowStop : WT.flowRan); }
+    }).catch((e: unknown) => toast(WT.flowFail + (e instanceof Error ? e.message : String(e))));
+    if (!res.msgs.length) { if (res.did && !res.open.length && !res.flows.length) toast(BT.btnDone); return; }
     // 消息交给宿主去发：先把改动存下去，对方点开看到的才是改完的
     void s.flush().then(() => Promise.all(res.msgs.map((m) => s.client.notify(m))))
       .then((list) => toast(BT.btnMsgSent(list.reduce((n, x) => n + x.users + x.groups, 0))))
@@ -261,6 +280,9 @@ export function BaseEditor({ session: s }: { session: Session }) {
   /* ---------- 当前视图里的数据 ---------- */
   const recs = useMemo(() => M.visibleRecords(content, view, users), [content, view, users]);
   const fields = useMemo(() => M.visibleFields(content, view), [content, view]);
+  /** 右侧面板「上一条 / 下一条」的先后：分了组的照分组以后的来，和眼前看到的一样 */
+  const ordered = useMemo(() => (view.type === 'grid' && view.groups?.length ? M.groupRows(content, recs, view.groups, users, new Set()).flatMap((l) => ('r' in l ? [l.r] : [])) : recs), [content, recs, view, users]);
+  const sideAt = side ? ordered.findIndex((r) => r.id === side) : -1;
 
   /* ---------- 宿主消息 ---------- */
   const doExport = async () => {
@@ -308,21 +330,27 @@ export function BaseEditor({ session: s }: { session: Session }) {
   });
 
   /* ---------- 界面 ---------- */
+  const closeSide = useCallback(() => setSide(null), []);
+  /** 工作流那一页有没保存的改动时先问一句再走 */
+  const flowGuard = useRef<((go: () => void) => void) | null>(null);
+  const leaveFlows = (then?: () => void) => { const go = () => { setFlowsOn(false); then?.(); }; if (flowGuard.current) flowGuard.current(go); else go(); };
   const openFieldMenu = useCallback((f: M.Field, at: Pt) => setMenu({ kind: 'field', f, at }), []);
   const openViewMenu = (v: M.View, at: Pt) => { if (!ro) setMenu({ kind: 'view', v, at }); };
   const addFieldBtn = useCallback(() => setModal({ kind: 'field' }), []);
-  const sortSelect = <label className="row nowrap tt" title="排序"><Icon name="sort" /><select className="select" aria-label="排序字段" value={view.sort?.fid ?? ''} onChange={(e) => patchView(view.id, { sort: e.target.value ? { fid: e.target.value, dir: view.sort?.dir ?? 'asc' } : null })}><option value="">排序</option>{content.fields.filter((f) => f.type !== 'button').map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select>
-    {view.sort ? <button type="button" className="bs-sortdir tt" title={view.sort.dir === 'asc' ? '升序，点击改为降序' : '降序，点击改为升序'} onClick={() => patchView(view.id, { sort: { fid: view.sort!.fid, dir: view.sort!.dir === 'asc' ? 'desc' : 'asc' } })}><Icon name={view.sort.dir === 'asc' ? 'up' : 'down'} /></button> : null}</label>;
+  /** 工具栏的按钮：带图标带字，点了在按钮下面弹出面板 */
+  const tool = (kind: 'sort' | 'group' | 'fill' | 'rowh' | 'kgroup', icon: string, label: string, on: boolean, title?: string) => <span className="bs-rowh" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu((m) => (m?.kind === kind ? null : { kind, at: { x: r.left, y: r.bottom + 2 } })); }}><TT icon={icon} label={label} on={on} title={title ?? label} /></span>;
+  const sorts = M.sortsOf(view), kgroup = view.type === 'kanban' ? (M.isChoice(M.fld(content, view.group)?.type) ? M.fld(content, view.group) : M.firstChoice(content)) : undefined;
   const selectFields = content.fields.filter((f) => M.isChoice(f.type));
 
   const body = view.type === 'kanban' ? <KanbanView c={content} view={view} recs={recs} users={users} ro={ro} onOpen={openRec} onAdd={addAndOpen} onSet={setVal} />
     : view.type === 'gallery' ? <GalleryView c={content} view={view} recs={recs} users={users} ro={ro} onOpen={openRec} onAdd={addAndOpen} onSet={setVal} />
     : view.type === 'calendar' ? <CalendarView c={content} view={view} recs={recs} users={users} ro={ro} onOpen={openRec} onAdd={addAndOpen} onSet={setVal} onGroup={(fid) => patchView(view.id, { group: fid })} />
     : view.type === 'form' ? <FormView c={content} view={view} users={users} ro={ro} title={title} onSubmit={(v, imgs) => { addRec(v, imgs); toast('已提交，成为一条新记录'); const g = content.views.find((x) => x.type === 'grid'); if (g) setCurId(g.id); }} />
-    : <GridView key={content.id + view.id} c={content} view={view} recs={recs} fields={fields} users={users} ro={ro} onSet={setVal} onAddImgs={addImgs} onDelImg={delImg} onOpen={openRec} onAdd={addRec} onFieldMenu={openFieldMenu} onAddField={addFieldBtn} onWidth={setWidth} onInsertRecs={insertRecs} onInsertFields={insertFields} onDelete={delRec} />;
+    : <GridView key={content.id + view.id} c={content} view={view} recs={recs} fields={fields} users={users} ro={ro} onSet={setVal} onAddImgs={addImgs} onDelImg={delImg} onOpen={openRec} onAdd={addRec} onStat={setStat} onFieldMenu={openFieldMenu} onAddField={addFieldBtn} onWidth={setWidth} onInsertRecs={insertRecs} onInsertFields={insertFields} onDelete={delRec} />;
 
-  const rec = modal?.kind === 'rec' ? content.records.find((r) => r.id === modal.rid) : undefined;
-  const ctx = useMemo(() => ({ book, users, groups, run: runBtn, openChat }), [book, users, groups, runBtn, openChat]);
+
+  const rec = side ? content.records.find((r) => r.id === side) : undefined;
+  const ctx = useMemo(() => ({ book, users, groups, me, flows: flows ?? [], run: runBtn, openChat }), [book, users, groups, me, flows, runBtn, openChat]);
   // 记录里填的群变了（别人填了我不在的群）：重新取一次群名单，把名字补上
   useEffect(() => {
     const ids = [...new Set(book.tables.flatMap((t) => t.fields.filter((f) => f.type === 'group').flatMap((f) => t.records.flatMap((r) => M.idsOf(r.v[f.id])))))].sort().join(',');
@@ -334,25 +362,31 @@ export function BaseEditor({ session: s }: { session: Session }) {
   return <BaseCtx.Provider value={ctx}><div className={cx('ed bs', 'theme-' + theme, ro && 'ro')}>
     {/* 数据表页签：只有一张表又是只读时不占地方 */}
     {book.tables.length > 1 || !ro ? <div className="bs-tbar" role="tablist">
-      {book.tables.map((t) => <button type="button" key={t.id} role="tab" aria-selected={t.id === content.id} className={cx('bs-tab', t.id === content.id && 'on')} onClick={(e) => { if (t.id !== content.id) switchTable(t.id); else if (!ro) { const r = e.currentTarget.getBoundingClientRect(); setMenu({ kind: 'table', t, at: { x: r.left, y: r.bottom } }); } }} onContextMenu={(e) => { e.preventDefault(); if (!ro) setMenu({ kind: 'table', t, at: { x: e.clientX, y: e.clientY } }); }}>
-        <Icon name="base" />{t.name}{t.id === content.id && !ro ? <span className="bs-more" aria-hidden="true"><Icon name="down" /></span> : null}</button>)}
+      {book.tables.map((t) => <button type="button" key={t.id} role="tab" aria-selected={t.id === content.id} className={cx('bs-tab', t.id === content.id && !flowsOn && 'on')} onClick={(e) => { if (flowsOn) { leaveFlows(() => { if (t.id !== content.id) switchTable(t.id); }); return; } if (t.id !== content.id) switchTable(t.id); else if (!ro) { const r = e.currentTarget.getBoundingClientRect(); setMenu({ kind: 'table', t, at: { x: r.left, y: r.bottom } }); } }} onContextMenu={(e) => { e.preventDefault(); if (!ro) setMenu({ kind: 'table', t, at: { x: e.clientX, y: e.clientY } }); }}>
+        <Icon name="vt-grid" />{t.name}{t.id === content.id && !ro && !flowsOn ? <span className="bs-more" aria-hidden="true"><Icon name="down" /></span> : null}</button>)}
       {ro ? null : <button type="button" className="bs-tab add" onClick={() => setModal({ kind: 'table' })}><Icon name="plus" />{BT.addTable}</button>}
+      <span className="spacer" /><button type="button" className={cx('bs-tab wf', flowsOn && 'on')} aria-pressed={flowsOn} onClick={() => (flowsOn ? leaveFlows() : setFlowsOn(true))}><Icon name="wf" />{WT.wf}{flows?.some((w) => w.enabled) ? <i>{flows.filter((w) => w.enabled).length}</i> : null}</button>
     </div> : null}
+    {flowsOn ? <FlowsView flows={flows} reload={loadFlows} client={s.client} flush={() => s.flush()} ro={ro} guard={flowGuard} onMakeButton={(flow, name, table) => { const id = B.tableOf(ref.current, table)?.id; if (!id) return; commitBook((b) => B.patchTable(b, id, (c) => ({ ...c, fields: [...c.fields, { id: M.uid('f'), name: B.freshName(c.fields.map((x) => x.name), name), type: 'button', label: name, acts: [{ do: 'flow', flow }] }] }))); toast(WT.wfSaved); }} /> : <>
     <div className="bs-views" role="tablist">
       {content.views.map((v) => <button type="button" key={v.id} role="tab" aria-selected={v.id === view.id} className={cx('bs-view', v.id === view.id && 'on')} onClick={(e) => { if (v.id === view.id) { const r = e.currentTarget.getBoundingClientRect(); openViewMenu(v, { x: r.left, y: r.bottom }); } else { setCurId(v.id); setFilterOn(M.activeFilters(v).length > 0); } }} onContextMenu={(e) => { e.preventDefault(); openViewMenu(v, { x: e.clientX, y: e.clientY }); }}>
-        <Icon name={M.VT[v.type][0]} />{v.name}{v.id === view.id && !ro ? <span className="bs-more" aria-hidden="true"><Icon name="down" /></span> : null}</button>)}
-      {ro ? null : <button type="button" className="bs-view add" onClick={() => setModal({ kind: 'view' })}><Icon name="plus" />视图</button>}
+        <span className={'bs-vic t-' + M.VT_TINT[v.type]}><Icon name={M.VT[v.type][0]} /></span>{v.name}{v.id === view.id && !ro ? <span className="bs-more" aria-hidden="true"><Icon name="down" /></span> : null}</button>)}
+      {ro ? null : <button type="button" className="bs-view add" onClick={() => setModal({ kind: 'view' })}><Icon name="plus" />{WT.view}</button>}
     </div>
-    <Toolbar right={<><span className="muted bs-count">{recs.length} 条记录</span>{!ro && view.type !== 'form' ? <button type="button" className="btn primary sm" onClick={() => addAndOpen()}><Icon name="plus" />新增记录</button> : null}</>}>
-      <TT icon="filter" label="筛选" on={M.activeFilters(view).length > 0} pressed={filterOn} onClick={() => setFilterOn((x) => !x)} />
-      {sortSelect}
-      {view.type === 'kanban' ? <label className="row nowrap tt" title="分组"><Icon name="group" /><select className="select" aria-label="分组字段" value={M.isChoice(M.fld(content, view.group)?.type) ? view.group : selectFields[0]?.id ?? ''} onChange={(e) => patchView(view.id, { group: e.target.value })}>{selectFields.length ? selectFields.map((f) => <option key={f.id} value={f.id}>{f.name}</option>) : <option value="">没有单选字段</option>}</select></label> : null}
-      <TT icon="list" label="字段" onClick={() => setModal({ kind: 'fields' })} />
-      {/* 行高（照 Lark 的四档）：只有表格视图有；只读的人也能调，只是不保存 */}
-      {view.type === 'grid' ? <span className="bs-rowh" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ kind: 'rowh', at: { x: r.left, y: r.bottom + 2 } }); }}><TT icon="lineheight" label={BT.rowH} on={!!view.rowH} title={`${BT.rowH}：${BT.rowHs[view.rowH ?? 's']}`} /></span> : null}
+    <Toolbar right={view.type !== 'grid' ? <span className="muted bs-count">{WT.recN(recs.length)}</span> : undefined}>
+      {!ro && view.type !== 'form' ? <button type="button" className="btn primary sm" onClick={() => addAndOpen()}><Icon name="plus" /><span className="lbl">{WT.addRec}</span></button> : null}
+      <TT icon="list" label={WT.fields} on={!!view.hidden?.length} onClick={() => setModal({ kind: 'fields' })} />
+      {view.type === 'form' ? null : <>
+        <TT icon="filter" label={M.activeFilters(view).length ? `${M.activeFilters(view).length} ${WT.filter}` : WT.filter} on={M.activeFilters(view).length > 0} pressed={filterOn} onClick={() => setFilterOn((x) => !x)} />
+        {view.type === 'grid' ? tool('group', 'group', view.groups?.length ? `${view.groups.length} ${WT.group}` : WT.group, !!view.groups?.length) : null}
+        {view.type === 'kanban' ? tool('kgroup', 'group', kgroup ? `${WT.group} · ${kgroup.name}` : WT.group, false) : null}
+        {tool('sort', 'sort', sorts.length ? `${sorts.length} ${WT.sort}` : WT.sort, sorts.length > 0)}
+      </>}
+      {/* 行高（照 Lark 的四档）、填色：只有表格视图有；只读的人也能调，只是不保存 */}
+      {view.type === 'grid' ? <>{tool('rowh', 'lineheight', BT.rowH, !!view.rowH, `${BT.rowH}：${BT.rowHs[view.rowH ?? 's']}`)}{tool('fill', 'fillcolor', WT.fill, !!view.fills?.length)}</> : null}
     </Toolbar>
-    {filterOn ? <FilterBar key={content.id + view.id} c={content} users={users} filters={view.filters ?? []} onChange={(filters) => patchView(view.id, { filters })} /> : null}
-    <div className={cx('ed-body', view.type === 'grid' && 'fill')}>{body}{busy ? <div className="bs-busy"><span className="spin" role="status" /><span>{busy}</span></div> : null}</div>
+    {filterOn ? <FilterBar key={content.id + view.id} c={content} users={users} filters={view.filters ?? []} any={!!view.any} onChange={(p) => patchView(view.id, p)} /> : null}
+    <div className={cx('ed-body', view.type === 'grid' && 'fill')}>{body}{busy ? <div className="bs-busy"><span className="spin" role="status" /><span>{busy}</span></div> : null}</div></>}
 
     {menu?.kind === 'field' ? <Popover at={menu.at} onClose={closeMenu}>
       <div className="dmenu-l">{menu.f.name} · {M.FT[menu.f.type][1]}</div>
@@ -360,9 +394,10 @@ export function BaseEditor({ session: s }: { session: Session }) {
         <MenuItem icon="plus" label="向左插入字段" onClick={() => { setModal({ kind: 'field', at: content.fields.indexOf(menu.f) }); closeMenu(); }} />
         <MenuItem icon="plus" label="向右插入字段" onClick={() => { setModal({ kind: 'field', at: content.fields.indexOf(menu.f) + 1 }); closeMenu(); }} />
         <div className="dmenu-d" /></>}
-      {menu.f.type === 'button' ? null : <><MenuItem icon="up" label="升序" on={view.sort?.fid === menu.f.id && view.sort.dir === 'asc'} onClick={() => { patchView(view.id, { sort: { fid: menu.f.id, dir: 'asc' } }); closeMenu(); }} />
-        <MenuItem icon="down" label="降序" on={view.sort?.fid === menu.f.id && view.sort.dir === 'desc'} onClick={() => { patchView(view.id, { sort: { fid: menu.f.id, dir: 'desc' } }); closeMenu(); }} />
-        {view.sort?.fid === menu.f.id ? <MenuItem icon="x" label="取消排序" onClick={() => { patchView(view.id, { sort: null }); closeMenu(); }} /> : null}
+      {menu.f.type === 'button' ? null : <><MenuItem icon="up" label="升序" on={sorts.some((x) => x.fid === menu.f.id && x.dir === 'asc')} onClick={() => { patchView(view.id, { sort: { fid: menu.f.id, dir: 'asc' }, more: undefined }); closeMenu(); }} />
+        <MenuItem icon="down" label="降序" on={sorts.some((x) => x.fid === menu.f.id && x.dir === 'desc')} onClick={() => { patchView(view.id, { sort: { fid: menu.f.id, dir: 'desc' }, more: undefined }); closeMenu(); }} />
+        {sorts.some((x) => x.fid === menu.f.id) ? <MenuItem icon="x" label="取消排序" onClick={() => { patchView(view.id, M.sortPatch(sorts.filter((x) => x.fid !== menu.f.id))); closeMenu(); }} /> : null}
+        {view.type === 'grid' && M.groupable(menu.f) ? view.groups?.some((x) => x.fid === menu.f.id) ? <MenuItem icon="group" label={WT.ungroup} onClick={() => { const left = view.groups!.filter((x) => x.fid !== menu.f.id); patchView(view.id, { groups: left.length ? left : undefined }); closeMenu(); }} /> : (view.groups?.length ?? 0) < M.MAX_GROUPS ? <MenuItem icon="group" label={WT.groupBy} onClick={() => { patchView(view.id, { groups: [...(view.groups ?? []), { fid: menu.f.id, dir: 'asc' }] }); closeMenu(); }} /> : null : null}
         <MenuItem icon="filter" label="按这个字段筛选" onClick={() => { const cur = (view.filters ?? []).filter((x) => x.fid); if (!cur.some((x) => x.fid === menu.f.id)) patchView(view.id, { filters: [...cur.filter(M.filterActive), { fid: menu.f.id, op: M.hasOpts(menu.f) ? 'eq' : 'has', val: '' }] }); setFilterOn(true); closeMenu(); }} /></>}
       <MenuItem icon="square" label="隐藏字段" onClick={() => { if (fields.length <= 1) toast('至少显示一个字段'); else hideField(menu.f.id, true); closeMenu(); }} />
       {ro ? null : <><div className="dmenu-d" /><MenuItem icon="trash" label="删除字段" crit onClick={() => { setModal({ kind: 'delField', field: menu.f }); closeMenu(); }} /></>}
@@ -375,13 +410,17 @@ export function BaseEditor({ session: s }: { session: Session }) {
     {menu?.kind === 'rowh' ? <Popover at={menu.at} onClose={closeMenu}>
       {M.ROW_HS.map((k) => <MenuItem key={k} icon="lineheight" label={BT.rowHs[k]} on={(view.rowH ?? 's') === k} onClick={() => { patchView(view.id, { rowH: k === 's' ? undefined : k }); closeMenu(); }} />)}
     </Popover> : null}
+    {menu?.kind === 'sort' ? <LevelsPanel title={WT.sort} hint={WT.sortHint} at={menu.at} max={M.MAX_SORTS} fields={content.fields.filter((f) => f.type !== 'button')} levels={sorts} onChange={(l) => patchView(view.id, M.sortPatch(l))} onClose={closeMenu} /> : null}
+    {menu?.kind === 'group' ? <LevelsPanel title={WT.group} hint={WT.groupHint} at={menu.at} max={M.MAX_GROUPS} fields={content.fields.filter(M.groupable)} levels={view.groups ?? []} onChange={(l) => patchView(view.id, { groups: l.length ? l : undefined })} onClose={closeMenu} /> : null}
+    {menu?.kind === 'fill' ? <FillPanel c={content} users={users} at={menu.at} fills={view.fills ?? []} onChange={(l) => patchView(view.id, { fills: l.length ? l : undefined })} onClose={closeMenu} /> : null}
+    {menu?.kind === 'kgroup' ? <PickList at={menu.at} items={selectFields.length ? selectFields.map(fieldItem) : [{ id: '', label: WT.noChoice }]} value={kgroup?.id} onPick={(id) => { if (id) patchView(view.id, { group: id }); closeMenu(); }} onClose={closeMenu} /> : null}
     {menu?.kind === 'table' ? <Popover at={menu.at} onClose={closeMenu}>
       <div className="dmenu-l">{menu.t.name}</div>
       <MenuItem icon="pen" label={BT.rename} onClick={() => { setModal({ kind: 'table', table: menu.t }); closeMenu(); }} />
       <MenuItem icon="trash" label={BT.delTable} crit onClick={() => { if (book.tables.length <= 1) toast(BT.keepOneTable); else setModal({ kind: 'delTable', table: menu.t }); closeMenu(); }} />
     </Popover> : null}
 
-    {rec ? <RecordModal c={content} rec={rec} users={users} ro={ro} onSet={setVal} onAddImgs={addImgs} onDelImg={delImg} onDelete={delRec} onClose={() => setModal(null)} /> : null}
+    {rec && !flowsOn ? <RecordPanel c={content} rec={rec} users={users} ro={ro} tab={tab} onTab={setTab} pos={{ i: sideAt, n: ordered.length }} onStep={(d) => { const r = ordered[sideAt + d]; if (r) setSide(r.id); }} onSet={setVal} onAddImgs={addImgs} onDelImg={delImg} onDelete={delRec} onClose={closeSide} /> : null}
     {modal?.kind === 'field' ? <FieldModal field={modal.field} records={content.records} book={book} tid={content.id} onOk={(spec) => { if (modal.field) editField(modal.field, spec); else addField(spec, modal.at); setModal(null); }} onClose={() => setModal(null)} /> : null}
     {modal?.kind === 'fields' ? <FieldsModal c={content} view={view} ro={ro} onHide={hideField} onEdit={(f) => setModal({ kind: 'field', field: f })} onDelete={(f) => { delField(f); }} onAdd={() => setModal({ kind: 'field' })} onClose={() => setModal(null)} /> : null}
     {modal?.kind === 'view' ? <ViewModal view={modal.view} onOk={(name, type) => { if (modal.view) patchView(modal.view.id, { name }); else addView(name, type); setModal(null); }} onClose={() => setModal(null)} /> : null}
@@ -394,46 +433,12 @@ export function BaseEditor({ session: s }: { session: Session }) {
   </div></BaseCtx.Provider>;
 }
 
+/** 删掉一个字段：视图里用到它的地方都去掉 */
+function dropFromView(v: M.View, fid: string): M.View {
+  const without = <T extends { fid: string }>(l: T[] | undefined) => { const n = l?.filter((x) => x.fid !== fid); return n?.length ? n : undefined; }, key = <T,>(o: Record<string, T> | undefined) => { if (!o || !(fid in o)) return o; const n = { ...o }; delete n[fid]; return Object.keys(n).length ? n : undefined; };
+  const fills = v.fills?.filter((x) => x.when.fid !== fid);
+  return { ...v, hidden: v.hidden?.filter((x) => x !== fid), filters: v.filters?.filter((x) => x.fid !== fid), ...M.sortPatch(M.sortsOf(v).filter((x) => x.fid !== fid)), group: v.group === fid ? undefined : v.group, groups: without(v.groups), fills: fills?.length ? fills : undefined, widths: key(v.widths), stats: key(v.stats) };
+}
 const safeJson = (s: string): unknown => { try { return JSON.parse(s); } catch { return s; } };
 /** 流程被挡住时的说明 */
-const blockText = (b: NonNullable<ReturnType<typeof M.stageBlock>>) => (b.why === 'order' ? BT.blockOrder(b.next) : BT.blockNeed(b.stage, b.missing.join('、')));
-
-/**
- * 筛选条：一行一个条件（字段 / 条件 / 值），要同时满足；「添加条件」加一行。
- * 单选、多选字段的值是勾选项（可以勾几个）；别的字段是输入框，停下来 300 毫秒后才应用，避免每敲一个字就重算
- */
-function FilterBar({ c, users, filters, onChange }: { c: M.Content; users: M.UserMap; filters: M.Filter[]; onChange: (f: M.Filter[]) => void }) {
-  const blank: M.Filter = { fid: '', op: 'has', val: '' };
-  const rows = filters.length ? filters : [blank];
-  const set = (i: number, next: M.Filter) => onChange(rows.map((r, j) => (j === i ? next : r)));
-  return <div className="bs-filter" role="search">
-    {rows.map((flt, i) => <FilterRow key={i} c={c} users={users} flt={flt} first={i === 0} onChange={(next) => set(i, next)} onRemove={rows.length > 1 ? () => onChange(rows.filter((_, j) => j !== i)) : undefined} />)}
-    <div className="row bs-frow">
-      <button type="button" className="btn ghost sm" onClick={() => onChange([...rows, blank])}><Icon name="plus" />{BT.addCond}</button>
-      <button type="button" className="btn ghost sm" onClick={() => onChange([])}>{BT.clearFilter}</button>
-    </div>
-  </div>;
-}
-
-function FilterRow({ c, users, flt, first, onChange, onRemove }: { c: M.Content; users: M.UserMap; flt: M.Filter; first: boolean; onChange: (f: M.Filter) => void; onRemove?: () => void }) {
-  const [text, setText] = useState(flt.val);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [pick, setPick] = useState<{ x: number; y: number } | null>(null);
-  useEffect(() => { setText(flt.val); }, [flt.fid, flt.val]);
-  const f = M.fld(c, flt.fid), opts = M.hasOpts(f), noVal = M.opNoVal(flt.op);
-  const chosen = opts ? M.filterVals(flt).filter(Boolean) : [];
-  const desc = M.filterDesc(c, flt);
-  return <div className="row bs-frow">
-    {first ? <Icon name="filter" /> : <span className="bs-and">{BT.and}</span>}
-    {/* 换字段时值清掉：上一个字段的选项、文字放到这个字段上没有意义 */}
-    <select className="select" aria-label="筛选字段" value={flt.fid} onChange={(e) => { const nf = M.fld(c, e.target.value); onChange({ fid: e.target.value, op: M.hasOpts(nf) && flt.op === 'has' ? 'eq' : flt.op, val: '' }); }}><option value="">选择字段</option>{c.fields.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
-    <select className="select" aria-label="筛选条件" value={flt.op} onChange={(e) => onChange({ ...flt, op: e.target.value as M.FilterOp })}>{M.OPS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-    {noVal ? null : opts && f ? <>
-      <button type="button" className="input bs-fvals" aria-label={BT.pickOpts} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPick({ x: r.left, y: r.bottom + 2 }); }}>
-        {chosen.length ? chosen.map((x) => <span key={x} className={cx('chip', 'c-' + M.optColor(f, x))}>{x}</span>) : <span className="muted">{BT.pickOpts}</span>}</button>
-      {pick ? <Picker f={{ ...f, type: 'multi' }} v={chosen} users={users} at={pick} onChange={(v) => { const vals = (Array.isArray(v) ? v : []).map(String); onChange({ fid: flt.fid, op: flt.op, val: vals[0] ?? '', ...(vals.length > 1 ? { vals } : {}) }); }} onClose={() => setPick(null)} /> : null}
-    </> : <input className="input" aria-label="筛选值" placeholder="值" value={text} onChange={(e) => { const v = e.target.value; setText(v); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => onChange({ fid: flt.fid, op: flt.op, val: v }), 300); }} onKeyDown={(e) => { if (e.key === 'Enter') { if (timer.current) clearTimeout(timer.current); onChange({ fid: flt.fid, op: flt.op, val: text }); } }} />}
-    {desc && !opts ? <span className="chip info">{desc}</span> : null}
-    {onRemove ? <button type="button" className="btn ghost sm icon-only" onClick={onRemove} aria-label={BT.delCond} title={BT.delCond}><Icon name="x" /></button> : null}
-  </div>;
-}
+const blockText = (b: NonNullable<ReturnType<typeof M.stageBlock>>) => (b.why === 'order' ? BT.blockOrder(b.next) : b.why === 'who' ? WT.blockWho(b.stage, b.fields.join(listSep)) : BT.blockNeed(b.stage, b.missing.join(listSep)));

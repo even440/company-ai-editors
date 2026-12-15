@@ -1,20 +1,21 @@
 /** 格子的显示和编辑：表格、记录弹窗、表单都用这里的组件，保证同一种字段在哪里看起来都一样 */
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { ChatGroup, DirectoryUser, Session } from '@cai/bridge';
+import type { ChatGroup, DirectoryUser, FlowRow, Session } from '@cai/bridge';
 import { useSession } from '../shell/session';
 import { Icon, Modal, cx, toast } from '../shell/ui';
 import { linkChoices, type Book } from './book';
 import { ERR } from './formula';
+import { StageCell, StageChain } from './stage';
 import { BT } from './i18n';
 import { curSymbol, dateInput, dateStore, filesOf, fmtNumber, fmtStamp, groupName, hasFlow, idsOf, isAuto, isChoice, isLink, isListType, isNumeric, isUserType, linkTitle, locOf, locSet, optColor, signOf, stageMissing, stageNext, userName,
   type Content, type Field, type FileVal, type Rec, type UserMap } from './model';
 
 /**
  * 格子要用到、又不在这张表里的东西：整份内容（关联要列对方表的记录）、群名单（群组字段；mine 是我在的，能选、能点开），
- * 以及两件要交给编辑器主体去办的事：点按钮（run）、打开一个群（openChat）
+ * 我是谁（me，流程「谁可以完成」要认）、这份表格的工作流（flows，按钮的动作里挑一条），以及两件要交给编辑器主体去办的事：点按钮（run）、打开一个群（openChat）
  */
-export const BaseCtx = createContext<{ book: Book; users: UserMap; groups: ChatGroup[]; run: (f: Field, rid: string) => void; openChat: (id: string) => void }>({ book: { tables: [] }, users: new Map(), groups: [], run: () => { /* 没接上 */ }, openChat: () => { /* 没接上 */ } });
+export const BaseCtx = createContext<{ book: Book; users: UserMap; groups: ChatGroup[]; me?: string; flows: FlowRow[]; run: (f: Field, rid: string) => void; openChat: (id: string) => void }>({ book: { tables: [] }, users: new Map(), groups: [], flows: [], run: () => { /* 没接上 */ }, openChat: () => { /* 没接上 */ } });
 
 export function UserAv({ u, name }: { u?: DirectoryUser; name?: string }) {
   return <span className={cx('av sm', 'c-' + (u?.tint ?? 'gray'))} aria-hidden="true">{(u?.name ?? name ?? '?').charAt(0)}</span>;
@@ -26,8 +27,8 @@ export function CellView({ f, v, users }: { f: Field; v: unknown; users: UserMap
   if (v == null || v === '') return null;
   switch (f.type) {
     case 'select': return <span className={cx('chip', 'c-' + optColor(f, v))}>{String(v)}</span>;
-    // 流程：选项有先后，后面标出走到第几步
-    case 'stage': { const i = (f.opts ?? []).findIndex((o) => o[0] === v), n = f.opts?.length ?? 0; return <span className="bs-stage"><span className={cx('chip', 'c-' + optColor(f, v))}>{String(v)}</span>{i >= 0 ? <i title={BT.stepOf(i + 1, n)}>{i + 1}/{n}</i> : null}</span>; }
+    // 流程：整块是节点的颜色，前面一个状态点，后面标出走到第几步
+    case 'stage': return <StageCell f={f} v={v} />;
     case 'link': case 'duplex': { const ids = idsOf(v); return ids.length ? <span className="bs-multi">{ids.slice(0, 6).map((id) => <span key={id} className="chip">{linkTitle(f, id)}</span>)}{ids.length > 6 ? <i className="muted">+{ids.length - 6}</i> : null}</span> : null; }
     case 'group': return idsOf(v).length ? <GroupChips ids={idsOf(v)} /> : null;
     case 'location': { const o = locOf(v); return o ? <a className="bs-loc" href={mapUrl(o)} target="_blank" rel="noreferrer" title={BT.openMap} onClick={(e) => e.stopPropagation()}><Icon name="pin" />{o.addr}</a> : null; }
@@ -218,12 +219,11 @@ export function FieldInput({ f, v, users, onChange, disabled, id, autoFocus, img
   if (f.type === 'attach') return <AttachList id={id} v={v} onChange={onChange} disabled={disabled} />;
   if (f.type === 'rating') return <Stars v={v} onChange={onChange} disabled={disabled} />;
   if (f.type === 'sign') return <SignField v={v} users={users} onChange={onChange} disabled={disabled} />;
-  if (f.type === 'stage') return <StageSteps f={f} v={v} onChange={onChange} disabled={disabled} />;
+  if (f.type === 'stage') return <StageChain f={f} v={v} onPick={disabled ? undefined : (name) => onChange(name === v ? '' : name)} />;
   if (isLink(f.type) || f.type === 'group') return <PickField f={f} v={v} users={users} onChange={onChange} disabled={disabled} />;
   if (f.type === 'location') return <LocInput id={id} v={v} onChange={onChange} disabled={disabled} />;
   if (f.type === 'barcode') return <CodeInput id={id} v={v} onChange={onChange} disabled={disabled} autoFocus={autoFocus} scanOnly={!!f.scan} />;
-  if (f.type === 'select') return <select id={id} className="select" value={v == null ? '' : String(v)} disabled={disabled} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)}><option value="">—</option>{(f.opts ?? []).map((o) => <option key={o[0]} value={o[0]}>{o[0]}</option>)}</select>;
-  if (isUserType(f.type)) return <select id={id} className="select" value={v == null ? '' : String(v)} disabled={disabled} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)}><option value="">—</option>{[...users.values()].map((u) => <option key={u.id} value={u.id}>{u.name}（{u.dept}）</option>)}</select>;
+  if (f.type === 'select' || isUserType(f.type)) return <PickValue id={id} f={f} v={v} users={users} onChange={onChange} disabled={disabled} />;
   if (f.type === 'multi') return <MultiChips f={f} v={v} onChange={onChange} disabled={disabled} />;
   if (f.type === 'check') return <label className="switch"><input id={id} type="checkbox" checked={!!v} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /><span className="switch-t" /><span className="switch-l">{v ? '已勾选' : '未勾选'}</span></label>;
   if (f.type === 'text' && imgs) return <TextInput id={id} v={v} onChange={onChange} disabled={disabled} autoFocus={autoFocus} imgs={imgs} />;
@@ -239,14 +239,17 @@ export function FieldInput({ f, v, users, onChange, disabled, id, autoFocus, img
 }
 
 /** 固定定位的小菜单：表头菜单、视图菜单、格子里的选项面板都用它。点外面或按 Esc 关闭 */
+/** 正开着的弹出层，先开的在前：面板里再弹出选择框时，点选择框不能算点在面板外面，Esc 也只关最上面那个 */
+const POPS: HTMLElement[] = [];
 export function Popover({ at, onClose, children, className, width }: { at: { x: number; y: number }; onClose: () => void; children: ReactNode; className?: string; width?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState(at);
   // 贴着锚点显示，超出窗口就往回挪
   useLayoutEffect(() => { const el = ref.current; if (!el) return; const r = el.getBoundingClientRect(); setPos({ x: Math.max(8, Math.min(at.x, window.innerWidth - r.width - 8)), y: at.y + r.height > window.innerHeight - 8 ? Math.max(8, at.y - r.height - 8) : at.y }); }, [at]);
+  useLayoutEffect(() => { const el = ref.current; if (!el) return; POPS.push(el); return () => { POPS.splice(POPS.indexOf(el), 1); }; }, []);
   useEffect(() => {
-    const down = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    const down = (e: MouseEvent) => { const el = ref.current; if (el && !POPS.slice(POPS.indexOf(el)).some((x) => x.contains(e.target as Node))) onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && POPS.at(-1) === ref.current) { e.stopPropagation(); onClose(); } };
     // 用 setTimeout 跳过打开菜单的那一次点击
     const t = setTimeout(() => { document.addEventListener('mousedown', down); document.addEventListener('keydown', key, true); }, 0);
     return () => { clearTimeout(t); document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key, true); };
@@ -289,55 +292,36 @@ function PickField({ f, v, users, onChange, disabled }: { f: Field; v: unknown; 
   </div>;
 }
 
-/** 流程：一步一步排开，点哪一步就走到哪一步；再点当前这一步是清掉 */
-function StageSteps({ f, v, onChange, disabled }: { f: Field; v: unknown; onChange: (v: unknown) => void; disabled?: boolean }) {
-  const opts = f.opts ?? [], cur = opts.findIndex((o) => o[0] === v);
-  if (!opts.length) return <span className="muted">这个字段还没有选项</span>;
-  return <div className="bs-steps" role="group">{opts.map((o, i) => <button type="button" key={o[0]} disabled={disabled} aria-pressed={i === cur} title={BT.stepOf(i + 1, opts.length)}
-    className={cx('bs-step', i < cur && 'done', i === cur && 'on', i === cur && 'c-' + o[1])} onClick={() => onChange(i === cur ? '' : o[0])}><i>{i < cur ? <Icon name="check" /> : i + 1}</i>{o[0]}</button>)}</div>;
+/** 弹窗、表单里的单选和人员：显示选中的标签 / 头像，点开是和格子里一样的面板（有颜色、能搜索）；以前是浏览器自带的下拉框 */
+function PickValue({ id, f, v, users, onChange, disabled }: { id?: string; f: Field; v: unknown; users: UserMap; onChange: (v: unknown) => void; disabled?: boolean }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  return <>
+    <button type="button" id={id} className="input bs-fvals full" disabled={disabled} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt({ x: r.left, y: r.bottom + 2 }); }}>{v == null || v === '' ? <span className="muted">—</span> : <CellView f={f} v={v} users={users} />}<Icon name="down" className="bs-one-d" /></button>
+    {at ? <Picker f={f} v={v} users={users} at={at} onChange={onChange} onClose={() => setAt(null)} /> : null}
+  </>;
 }
 
 /** 按钮字段：点了交给编辑器主体，依次做设好的几件事（改这条记录、新增记录、发消息、打开地址） */
 export function ButtonCell({ f, r }: { f: Field; r: Rec }) {
   const { run } = useContext(BaseCtx);
-  return <button type="button" className="btn sm bs-btnf" onClick={(e) => { e.stopPropagation(); run(f, r.id); }}>{f.label?.trim() || BT.btnDefault}</button>;
+  return <button type="button" className="btn sm bs-btnf" onClick={(e) => { e.stopPropagation(); run(f, r.id); }}>{f.label?.trim() || (f.acts?.length && f.acts[0].do !== 'open' ? f.name : BT.btnDefault)}</button>;
 }
 
 /** 从一张清单里勾几项：字段、成员、群这些「选几个」的地方都用它。按钮上显示已选的，点开是能搜索的勾选面板 */
-export function PickMany({ items, value, onChange, placeholder, disabled }: { items: { id: string; label: string }[]; value: string[]; onChange: (v: string[]) => void; placeholder: string; disabled?: boolean }) {
+export function PickMany({ items, value, onChange, placeholder, disabled }: { items: { id: string; label: string; icon?: string; tint?: string }[]; value: string[]; onChange: (v: string[]) => void; placeholder: string; disabled?: boolean }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null), [q, setQ] = useState('');
-  const chosen = value.map((id) => items.find((x) => x.id === id)).filter((x): x is { id: string; label: string } => !!x);
+  const chosen = value.map((id) => items.find((x) => x.id === id)).filter((x): x is (typeof items)[number] => !!x);
   const shown = q ? items.filter((x) => x.label.toLowerCase().includes(q.toLowerCase())) : items;
   return <>
     <button type="button" className="input bs-fvals" disabled={disabled} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setQ(''); setAt({ x: r.left, y: r.bottom + 2 }); }}>
-      {chosen.length ? chosen.map((x) => <span key={x.id} className="chip">{x.label}</span>) : <span className="muted">{placeholder}</span>}</button>
+      {chosen.length ? chosen.map((x) => <span key={x.id} className="chip">{x.icon ? <Icon name={x.icon} /> : x.tint ? <UserAv u={{ name: x.label, tint: x.tint } as DirectoryUser} /> : null}{x.label}</span>) : <span className="muted">{placeholder}</span>}</button>
     {at ? <Popover at={at} onClose={() => setAt(null)} width={280}>
       {items.length > 6 ? <input className="input bs-pop-q" placeholder="搜索" value={q} autoFocus onChange={(e) => setQ(e.target.value)} /> : null}
-      <div className="bs-pop-list">{shown.map((x) => { const on = value.includes(x.id); return <button type="button" key={x.id} className={cx('dmenu-i', on && 'on')} onClick={() => onChange(on ? value.filter((y) => y !== x.id) : [...value, x.id])}><span>{x.label}</span>{on ? <Icon name="check" /> : null}</button>; })}
+      <div className="bs-pop-list">{shown.map((x) => { const on = value.includes(x.id); return <button type="button" key={x.id} className={cx('dmenu-i', on && 'on')} onClick={() => onChange(on ? value.filter((y) => y !== x.id) : [...value, x.id])}>{x.icon ? <Icon name={x.icon} /> : x.tint ? <UserAv u={{ name: x.label, tint: x.tint } as DirectoryUser} /> : null}<span>{x.label}</span>{on ? <Icon name="check" /> : null}</button>; })}
         {shown.length ? null : <div className="dmenu-l">{BT.noMatch}</div>}</div>
     </Popover> : null}
   </>;
 }
-
-/**
- * 记录弹窗里的流程（设了流转条件的）：一排步骤，下面写这个阶段要处理哪些字段、离进入下一阶段还差什么，和「进入下一阶段」。
- * 点步骤、点按钮都只是提出要改，过不过由编辑器主体按流转条件判断（不行会提示还差什么）
- */
-export function StagePanel({ c, f, r, users, disabled, onChange }: { c: Content; f: Field; r: Rec; users: UserMap; disabled?: boolean; onChange: (v: unknown) => void }) {
-  const v = r.v[f.id], cur = String(v ?? ''), cfg = f.flow?.steps?.[cur];
-  const next = cur ? stageNext(f, cur) : f.opts?.[0]?.[0] ?? null;
-  const lack = cur ? stageMissing(c, f, cur, r, users) : [];
-  const show = (cfg?.show ?? []).map((id) => c.fields.find((x) => x.id === id)?.name).filter((x): x is string => !!x);
-  return <div className="bs-stagep">
-    <StageSteps f={f} v={v} onChange={onChange} disabled={disabled} />
-    {show.length ? <p className="fine">{BT.stageTodo}{show.join('、')}</p> : null}
-    {cfg?.end ? <p className="fine">{BT.stageEnd}</p> : <>
-      {lack.length ? <p className="fine bs-lack">{BT.stageLack}{lack.join('、')}</p> : null}
-      {next && !disabled ? <button type="button" className="btn sm primary bs-next" disabled={lack.length > 0} onClick={() => onChange(next)}><Icon name="arrow" />{BT.nextStage(next)}</button> : null}
-    </>}
-  </div>;
-}
-export { hasFlow };
 
 /* ---------- 地理位置 ---------- */
 function LocInput({ id, v, onChange, disabled }: { id?: string; v: unknown; onChange: (v: unknown) => void; disabled?: boolean }) {

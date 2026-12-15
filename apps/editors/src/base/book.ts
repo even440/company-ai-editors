@@ -7,7 +7,7 @@
 import { ERR, FormulaError, evaluate, renameRef, type FVal } from './formula';
 import { BT } from './i18n';
 import { coerce, emptyContent, filesOf, fillTemplate, fld, fmtStamp, groupName, idsOf, isAuto, isChoice, isEmpty, isLink, isNumeric, isUserType, linkTitle, newRecord, normalize, plainOf, setResolvers, signOf, stageBlock, stageNext, textOf, titleOf, today, uid, userName, val,
-  type Act, type Assign, type Content, type Field, type FilterOp, type LookCond, type Rec, type UserMap } from './model';
+  type Act, type Assign, type Block, type Content, type Field, type FilterOp, type LookCond, type Rec, type UserMap } from './model';
 
 export interface Table extends Content { id: string; name: string }
 export interface Book { tables: Table[] }
@@ -190,7 +190,7 @@ function findBy(f: Field, t: Table, r: Rec, target: Table, users: UserMap, cache
 }
 
 /* ---------- 按钮：点了依次做几件事 ---------- */
-export interface ButtonResult { book: Book; open: string[]; msgs: { users: string[]; groups: string[]; text: string }[]; did: number; error?: { why: 'order'; next: string } | { why: 'need'; stage: string; missing: string[] } }
+export interface ButtonResult { book: Book; open: string[]; msgs: { users: string[]; groups: string[]; text: string }[]; did: number; flows: string[]; error?: Block }
 /** 按钮能改的字段：系统填的、算出来的、按钮本身、附件和签字（要上传）不能由按钮填 */
 export const assignable = (f: Field) => !isAuto(f.type) && !['button', 'attach', 'sign'].includes(f.type);
 /** 一个字段能用哪些填法 */
@@ -215,7 +215,7 @@ function assigned(a: Assign, f: Field, cur: unknown, srcTable: Table, src: Rec, 
  * 流程字段被流转条件挡住时整个不做（error），内容原样返回——不能改了一半
  */
 export function runButton(book: Book, tid: string, rid: string, f: Field, users: UserMap, me?: string, at = new Date()): ButtonResult {
-  const out: ButtonResult = { book, open: [], msgs: [], did: 0 };
+  const out: ButtonResult = { book, open: [], msgs: [], did: 0, flows: [] };
   let b = book;
   const here = () => tableOf(b, tid), rec = () => here()?.records.find((x) => x.id === rid);
   const now = at.getTime();
@@ -225,7 +225,7 @@ export function runButton(book: Book, tid: string, rid: string, f: Field, users:
       const t = tableOf(b, table), g = t && fld(t, a.fid), target = t?.records.find((x) => x.id === id), srcT = here(), src = rec();
       if (!t || !g || !target || !srcT || !src || !assignable(g)) continue;
       const v = assigned(a, g, target.v[g.id], srcT, src, me, users, at);
-      if (g.type === 'stage') { const block = stageBlock(t, g, target, v, users); if (block) return block; }
+      if (g.type === 'stage') { const block = stageBlock(t, g, target, v, users, me); if (block) return block; }
       b = isLink(g.type) ? setLink(b, table, id, g.id, idsOf(v), me, now) : patchTable(b, table, (x) => ({ ...x, records: x.records.map((y) => (y.id === id ? { ...y, v: { ...y.v, [g.id]: v }, ut: now, ...(me ? { ub: me } : {}) } : y)) }));
     }
     return null;
@@ -234,13 +234,14 @@ export function runButton(book: Book, tid: string, rid: string, f: Field, users:
     const t = here(), r = rec();
     if (!t || !r) break;
     if (act.do === 'open') { const url = /^(https?:\/\/|mailto:|tel:)/i.test(fillTemplate(t, r, act.href.trim(), users, encodeURIComponent)) ? fillTemplate(t, r, act.href.trim(), users, encodeURIComponent) : ''; if (url) out.open.push(url); }
-    else if (act.do === 'set') { const err = apply(tid, rid, act.set); if (err) return { ...out, book, open: [], msgs: [], did: 0, error: err }; }
+    else if (act.do === 'set') { const err = apply(tid, rid, act.set); if (err) return { ...out, book, open: [], msgs: [], did: 0, flows: [], error: err }; }
     else if (act.do === 'add') {
       const target = tableOf(b, act.table); if (!target) continue;
       const id = uid('r'), made = newRecord(target, id, {}, me, now);
       b = patchTable(b, act.table, (x) => ({ ...x, fields: made.fields, records: [...x.records, made.rec] }));
-      const err = apply(act.table, id, act.set); if (err) return { ...out, book, open: [], msgs: [], did: 0, error: err };
-    } else if (act.do === 'msg') {
+      const err = apply(act.table, id, act.set); if (err) return { ...out, book, open: [], msgs: [], did: 0, flows: [], error: err };
+    } else if (act.do === 'flow') out.flows.push(act.flow);
+    else if (act.do === 'msg') {
       // 收件人：指定的成员和群，加上这条记录里人员、群组字段现在的值
       const us = new Set(act.users ?? []), gs = new Set(act.groups ?? []);
       for (const fid of act.fields ?? []) { const g = fld(t, fid); if (!g) continue; const v = val(g, r); if (isUserType(g.type)) { if (typeof v === 'string' && v) us.add(v); } else if (g.type === 'group') idsOf(v).forEach((x) => gs.add(x)); }
