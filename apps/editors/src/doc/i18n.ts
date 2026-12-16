@@ -38,7 +38,10 @@ const zh = {
   painter: '格式刷', painterTip: '格式刷：光标放在带格式的文字上点一下，再去选中要改的文字；双击可以连着刷，按 Esc 结束', painterOn: '格式已取好，去选中要套用的文字', painterLock: '可以连着刷几处，按 Esc 结束',
   /* 表格（2026-12-10）：表格菜单、单元格底色、垂直对齐 */
   tbl: '表格', rowAbove: '在上方插入行', rowBelow: '在下方插入行', colLeft: '在左侧插入列', colRight: '在右侧插入列', merge: '合并单元格', split: '拆分单元格', mergeHint: '先按住鼠标拖过几个格子，再合并',
-  headRow: '标题行（开 / 关）', headCol: '标题列（开 / 关）', delRow: '删除行', delCol: '删除列', delTable: '删除表格', insTable: '插入表格（插入后拖竖线调列宽）',
+  headRow: '标题行（开 / 关）', headCol: '标题列（开 / 关）', delTable: '删除表格', insTable: '插入表格（插入后拖竖线调列宽）',
+  /* 表格边上的把手（2026-12-16）：行、列的菜单，拖动换位置 */
+  delRows: (n: number) => (n > 1 ? `删除 ${n} 行` : '删除行'), delCols: (n: number) => (n > 1 ? `删除 ${n} 列` : '删除列'), rowUp: '上移', rowDown: '下移', colToLeft: '左移', colToRight: '右移',
+  clearCells: '清空内容', gripRow: '点一下：插入、删除、移动这一行；按住拖动换位置', gripCol: '点一下：插入、删除、移动这一列；按住拖动换位置', gripTable: '选中整张表', rowHere: '在这里插入一行', colHere: '在这里插入一列', rowMenu: '行', colMenu: '列', rowMove: (how: string) => `这一行${how}`, colMove: (how: string) => `这一列${how}`,
   cellBg: '单元格底色', noBg: '无底色', valign: '垂直对齐', vTop: '靠上', vMid: '居中', vBot: '靠下',
   cGray: '灰色', cRed: '红色', cOrange: '橙色', cYellow: '黄色', cGreen: '绿色', cBlue: '蓝色', cPurple: '紫色',
 };
@@ -76,7 +79,9 @@ const en: Dict = {
   zoom: 'Page zoom', zoomIn: 'Zoom in (or hold Ctrl and scroll)', zoomOut: 'Zoom out (or hold Ctrl and scroll)', zoomReset: 'Reset to 100%',
   painter: 'Format painter', painterTip: 'Format painter: click it with the cursor on formatted text, then select the text to change. Double-click to paint several places; press Esc to stop', painterOn: 'Format picked up. Now select the text to apply it to', painterLock: 'Keep painting; press Esc to stop',
   tbl: 'Table', rowAbove: 'Insert row above', rowBelow: 'Insert row below', colLeft: 'Insert column left', colRight: 'Insert column right', merge: 'Merge cells', split: 'Split cell', mergeHint: 'Drag across several cells first, then merge',
-  headRow: 'Header row (on / off)', headCol: 'Header column (on / off)', delRow: 'Delete row', delCol: 'Delete column', delTable: 'Delete table', insTable: 'Insert table (drag the column borders to resize)',
+  headRow: 'Header row (on / off)', headCol: 'Header column (on / off)', delTable: 'Delete table', insTable: 'Insert table (drag the column borders to resize)',
+  delRows: (n) => (n > 1 ? `Delete ${n} rows` : 'Delete row'), delCols: (n) => (n > 1 ? `Delete ${n} columns` : 'Delete column'), rowUp: 'Move up', rowDown: 'Move down', colToLeft: 'Move left', colToRight: 'Move right',
+  clearCells: 'Clear contents', gripRow: 'Click to insert, delete or move this row; drag to reorder', gripCol: 'Click to insert, delete or move this column; drag to reorder', gripTable: 'Select the whole table', rowHere: 'Insert a row here', colHere: 'Insert a column here', rowMenu: 'Row', colMenu: 'Column', rowMove: (how) => `Row: ${how.toLowerCase()}`, colMove: (how) => `Column: ${how.toLowerCase()}`,
   cellBg: 'Cell background', noBg: 'No background', valign: 'Vertical alignment', vTop: 'Top', vMid: 'Middle', vBot: 'Bottom',
   cGray: 'Gray', cRed: 'Red', cOrange: 'Orange', cYellow: 'Yellow', cGreen: 'Green', cBlue: 'Blue', cPurple: 'Purple',
 };
@@ -113,7 +118,9 @@ const pt: Dict = {
   zoom: 'Zoom da página', zoomIn: 'Ampliar (ou segure Ctrl e role)', zoomOut: 'Reduzir (ou segure Ctrl e role)', zoomReset: 'Voltar a 100%',
   painter: 'Pincel de formatação', painterTip: 'Pincel de formatação: clique nele com o cursor no texto formatado e depois selecione o texto a alterar. Clique duas vezes para pintar vários trechos; Esc para terminar', painterOn: 'Formatação copiada. Agora selecione o texto onde aplicar', painterLock: 'Continue pintando; pressione Esc para terminar',
   tbl: 'Tabela', rowAbove: 'Inserir linha acima', rowBelow: 'Inserir linha abaixo', colLeft: 'Inserir coluna à esquerda', colRight: 'Inserir coluna à direita', merge: 'Mesclar células', split: 'Dividir célula', mergeHint: 'Arraste sobre várias células e depois mescle',
-  headRow: 'Linha de cabeçalho (ligar / desligar)', headCol: 'Coluna de cabeçalho (ligar / desligar)', delRow: 'Excluir linha', delCol: 'Excluir coluna', delTable: 'Excluir tabela', insTable: 'Inserir tabela (arraste as bordas das colunas para ajustar)',
+  headRow: 'Linha de cabeçalho (ligar / desligar)', headCol: 'Coluna de cabeçalho (ligar / desligar)', delTable: 'Excluir tabela', insTable: 'Inserir tabela (arraste as bordas das colunas para ajustar)',
+  delRows: (n) => (n > 1 ? `Excluir ${n} linhas` : 'Excluir linha'), delCols: (n) => (n > 1 ? `Excluir ${n} colunas` : 'Excluir coluna'), rowUp: 'Mover para cima', rowDown: 'Mover para baixo', colToLeft: 'Mover para a esquerda', colToRight: 'Mover para a direita',
+  clearCells: 'Limpar conteúdo', gripRow: 'Clique para inserir, excluir ou mover esta linha; arraste para reordenar', gripCol: 'Clique para inserir, excluir ou mover esta coluna; arraste para reordenar', gripTable: 'Selecionar a tabela inteira', rowHere: 'Inserir uma linha aqui', colHere: 'Inserir uma coluna aqui', rowMenu: 'Linha', colMenu: 'Coluna', rowMove: (how) => `Linha: ${how.toLowerCase()}`, colMove: (how) => `Coluna: ${how.toLowerCase()}`,
   cellBg: 'Cor de fundo da célula', noBg: 'Sem fundo', valign: 'Alinhamento vertical', vTop: 'Superior', vMid: 'Meio', vBot: 'Inferior',
   cGray: 'Cinza', cRed: 'Vermelho', cOrange: 'Laranja', cYellow: 'Amarelo', cGreen: 'Verde', cBlue: 'Azul', cPurple: 'Roxo',
 };
@@ -150,7 +157,9 @@ const ja: Dict = {
   zoom: 'ページの拡大縮小', zoomIn: '拡大（Ctrl を押しながらホイールでも可）', zoomOut: '縮小（Ctrl を押しながらホイールでも可）', zoomReset: '100% に戻す',
   painter: '書式のコピー', painterTip: '書式のコピー：書式のある文字にカーソルを置いてクリックし、変えたい文字を選択します。ダブルクリックで続けて貼り付け、Esc で終了', painterOn: '書式をコピーしました。適用する文字を選択してください', painterLock: '続けて貼り付けできます。Esc で終了',
   tbl: '表', rowAbove: '上に行を挿入', rowBelow: '下に行を挿入', colLeft: '左に列を挿入', colRight: '右に列を挿入', merge: 'セルを結合', split: 'セルを分割', mergeHint: '先にドラッグして複数のセルを選択してください',
-  headRow: '見出し行（オン / オフ）', headCol: '見出し列（オン / オフ）', delRow: '行を削除', delCol: '列を削除', delTable: '表を削除', insTable: '表を挿入（挿入後、縦線をドラッグして列幅を変更）',
+  headRow: '見出し行（オン / オフ）', headCol: '見出し列（オン / オフ）', delTable: '表を削除', insTable: '表を挿入（挿入後、縦線をドラッグして列幅を変更）',
+  delRows: (n) => (n > 1 ? `${n} 行を削除` : '行を削除'), delCols: (n) => (n > 1 ? `${n} 列を削除` : '列を削除'), rowUp: '上へ移動', rowDown: '下へ移動', colToLeft: '左へ移動', colToRight: '右へ移動',
+  clearCells: '内容をクリア', gripRow: 'クリックで行の挿入・削除・移動、ドラッグで並べ替え', gripCol: 'クリックで列の挿入・削除・移動、ドラッグで並べ替え', gripTable: '表全体を選択', rowHere: 'ここに行を挿入', colHere: 'ここに列を挿入', rowMenu: '行', colMenu: '列', rowMove: (how) => `行を${how}`, colMove: (how) => `列を${how}`,
   cellBg: 'セルの背景色', noBg: '背景色なし', valign: '垂直方向の配置', vTop: '上揃え', vMid: '中央揃え', vBot: '下揃え',
   cGray: 'グレー', cRed: '赤', cOrange: 'オレンジ', cYellow: '黄', cGreen: '緑', cBlue: '青', cPurple: '紫',
 };
@@ -187,7 +196,9 @@ const ko: Dict = {
   zoom: '페이지 확대/축소', zoomIn: '확대 (Ctrl을 누른 채 휠을 굴려도 됨)', zoomOut: '축소 (Ctrl을 누른 채 휠을 굴려도 됨)', zoomReset: '100%로 되돌리기',
   painter: '서식 복사', painterTip: '서식 복사: 서식이 있는 글자에 커서를 두고 클릭한 뒤 바꿀 글자를 선택하세요. 두 번 클릭하면 여러 곳에 연달아 적용, Esc로 종료', painterOn: '서식을 복사했습니다. 적용할 글자를 선택하세요', painterLock: '연달아 적용할 수 있습니다. Esc로 종료',
   tbl: '표', rowAbove: '위에 행 삽입', rowBelow: '아래에 행 삽입', colLeft: '왼쪽에 열 삽입', colRight: '오른쪽에 열 삽입', merge: '셀 병합', split: '셀 분할', mergeHint: '먼저 여러 셀을 드래그해서 선택한 뒤 병합하세요',
-  headRow: '머리글 행 (켜기 / 끄기)', headCol: '머리글 열 (켜기 / 끄기)', delRow: '행 삭제', delCol: '열 삭제', delTable: '표 삭제', insTable: '표 삽입 (삽입 후 세로선을 드래그해 열 너비 조정)',
+  headRow: '머리글 행 (켜기 / 끄기)', headCol: '머리글 열 (켜기 / 끄기)', delTable: '표 삭제', insTable: '표 삽입 (삽입 후 세로선을 드래그해 열 너비 조정)',
+  delRows: (n) => (n > 1 ? `행 ${n}개 삭제` : '행 삭제'), delCols: (n) => (n > 1 ? `열 ${n}개 삭제` : '열 삭제'), rowUp: '위로 이동', rowDown: '아래로 이동', colToLeft: '왼쪽으로 이동', colToRight: '오른쪽으로 이동',
+  clearCells: '내용 지우기', gripRow: '클릭하면 행 삽입·삭제·이동, 드래그하면 순서 변경', gripCol: '클릭하면 열 삽입·삭제·이동, 드래그하면 순서 변경', gripTable: '표 전체 선택', rowHere: '여기에 행 삽입', colHere: '여기에 열 삽입', rowMenu: '행', colMenu: '열', rowMove: (how) => `행을 ${how}`, colMove: (how) => `열을 ${how}`,
   cellBg: '셀 배경색', noBg: '배경색 없음', valign: '세로 맞춤', vTop: '위', vMid: '가운데', vBot: '아래',
   cGray: '회색', cRed: '빨강', cOrange: '주황', cYellow: '노랑', cGreen: '초록', cBlue: '파랑', cPurple: '보라',
 };

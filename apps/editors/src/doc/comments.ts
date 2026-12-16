@@ -4,7 +4,8 @@
  *
  * 锚点怎么找回来（按顺序）：
  * 1. 协同模式：起止位置的 Yjs 相对位置，别人同时改正文也跟得住。原文被删了，两个相对位置会落到一起，算「找不到」，
- *    不再按文字找（免得挂到别处一样的字上）；撤销删除以后相对位置又能找到，高亮会回来。
+ *    一般不再按文字找（免得挂到别处一样的字上）；撤销删除以后相对位置又能找到，高亮会回来。
+ *    例外是前后文也对得上至少 SURE 个字的：表格的行、列拖动换了位置（tableops.ts）、整段剪切粘贴到别处，Yjs 里都是「删掉、另插一份」，原文其实还在。
  * 2. 相对位置不认识（普通模式没有；或者协同服务按保存的内容重建了 Y.Doc，旧编号全没了）：按 quote 在全文里找，
  *    用前后文挑对的那处。协同模式下找到以后在当前 Y.Doc 上重新算一份相对位置（只在内存里），之后靠它跟。
  *
@@ -20,10 +21,13 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 // y-tiptap 是 @tiptap/extension-collaboration 的 peer 依赖（已经装着、已经打进包里），协同扩展用的就是同一份，位置换算只能用它
 import { absolutePositionToRelativePosition, relativePositionToAbsolutePosition, ySyncPluginKey } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
+import { MOVED, type Moved } from './tableops';
 import { COMMENT_ANCHOR_MAX, COMMENT_CONTEXT, COMMENT_QUOTE_MAX, type CommentAnchor, type CommentItem, type DocCommentAnchor, type EditorToHost } from '@cai/bridge';
 
 /** 改动停下来多久以后整体重算一遍、报告找不到的评论 */
 const SETTLE = 1000;
+/** 原文被删了还按文字找时，前后文一共至少要对上几个字 */
+const SURE = 8;
 
 /* ---------- 全文的纯文字和位置对照 ---------- */
 
@@ -155,10 +159,10 @@ function contextScore(t: string, at: number, ctx: string, before: boolean): numb
  * 按文字找：quote 在全文里的每一处，按前后文和 prefix / suffix 对上了多少打分，分一样挑离创建位置近的。
  * 只有一处时直接用；有好几处、或者 strict（这条评论在这次会话里放上过，后来原文没了），前后文至少要对上几个字，免得挂错地方
  */
-function findText(doc: PMNode, a: DocCommentAnchor, strict: boolean): { from: number; to: number } | null {
+function findText(doc: PMNode, a: DocCommentAnchor, strict: boolean, least = 4): { from: number; to: number } | null {
   if (!a.quote) return null;
   const f = flatten(doc), t = f.text, span = Math.max(a.quote.length, a.len);
-  const need = Math.min(4, a.prefix.length + a.suffix.length);
+  const need = least > 4 ? least : Math.min(4, a.prefix.length + a.suffix.length);
   let best = -1, bestScore = -1, bestDist = Infinity, count = 0;
   for (let i = t.indexOf(a.quote); i >= 0 && count < 200; i = t.indexOf(a.quote, i + 1)) {
     count++;
@@ -204,6 +208,8 @@ interface Spot {
   dead: boolean;
   /** 这次会话里放上过：之后再丢了，按文字找时要求前后文对得上 */
   seen: boolean;
+  /** 刚跟着表格的行、列挪到了新位置（from / to 是准的）：相对位置还指着挪之前的，要重新算一份 */
+  moved?: boolean;
 }
 
 export interface CommentsState {
@@ -241,9 +247,9 @@ function spotsOf(items: CommentItem[] | null, prev: Spot[]): Spot[] {
   return out;
 }
 
-const unplaced = (s: Spot, dead: boolean): Spot => (s.from < 0 && s.dead === dead ? s : { ...s, from: -1, to: -1, dead });
+const unplaced = (s: Spot, dead: boolean): Spot => (s.from < 0 && s.dead === dead && !s.moved ? s : { ...s, from: -1, to: -1, dead, moved: false });
 const placed = (s: Spot, from: number, to: number, rel?: Rel | null): Spot =>
-  (s.from === from && s.to === to && !s.dead && s.seen && !rel ? s : { ...s, from, to, dead: false, seen: true, ...(rel ? { rf: rel.rf, rt: rel.rt } : {}) });
+  (s.from === from && s.to === to && !s.dead && s.seen && !s.moved && !rel ? s : { ...s, from, to, dead: false, seen: true, moved: false, ...(rel ? { rf: rel.rf, rt: rel.rt } : {}) });
 
 /** 只按相对位置算：远端改动以后用 */
 function byRel(s: Spot, doc: PMNode, y: YState): Spot {
@@ -256,8 +262,14 @@ function byRel(s: Spot, doc: PMNode, y: YState): Spot {
 function settle(s: Spot, doc: PMNode, y: YState | null): Spot {
   if (y) {
     if (!yReady(y)) return unplaced(s, false);
-    if (s.rf && s.rt) { const r = byRel(s, doc, y); if (r.from >= 0 || r.dead) return r; s = r; }
-  } else if (s.from >= 0 && s.to <= doc.content.size) return s; // 普通模式：位置一直靠 mapping 跟着，还在就不动
+    if (s.moved && s.from >= 0 && s.to <= doc.content.size) return placed(s, s.from, s.to, toRel(y, s.from, s.to));
+    if (s.rf && s.rt) {
+      const r = byRel(s, doc, y);
+      if (r.from >= 0) return r;
+      if (r.dead) { const hit = findText(doc, s.a, true, SURE); return hit ? placed(s, hit.from, hit.to, toRel(y, hit.from, hit.to)) : r; }
+      s = r;
+    }
+  } else if (s.from >= 0 && s.to <= doc.content.size) return s.moved ? { ...s, moved: false } : s; // 普通模式：位置一直靠 mapping 跟着，还在就不动
   const hit = findText(doc, s.a, s.seen);
   if (!hit) return unplaced(s, false);
   return placed(s, hit.from, hit.to, y ? toRel(y, hit.from, hit.to) : null);
@@ -265,9 +277,13 @@ function settle(s: Spot, doc: PMNode, y: YState | null): Spot {
 /** 本地改动：跟着事务挪；整段被删了就先算没放上，停下来以后再整体算 */
 function mapped(s: Spot, tr: Transaction): Spot {
   if (s.from < 0) return s;
+  // 表格的行、列换了位置：里面的评论跟着走（事务里是「删掉、另插一份」，按 mapping 算就没了）
+  const ms = tr.getMeta(MOVED) as Moved[] | undefined, m = ms?.find((x) => s.from >= x.from && s.to <= x.to);
+  if (m) return { ...s, from: s.from + m.by, to: s.to + m.by, moved: true };
   const f = tr.mapping.map(s.from, 1), t = tr.mapping.map(s.to, -1);
   if (f >= t) return unplaced(s, false);
-  return f === s.from && t === s.to ? s : { ...s, from: f, to: t };
+  // 没挪的也重新算一份：换成 / 换下标题行的格子在 Yjs 里是新的节点
+  return f === s.from && t === s.to && !ms ? s : { ...s, from: f, to: t, ...(ms ? { moved: true } : {}) };
 }
 
 const shown = (s: Spot, active: string) => s.from >= 0 && (!s.resolved || s.cid === active);
@@ -476,6 +492,8 @@ export class DocComments {
         return {
           update: (v, prevState) => {
             const st = commentsKey.getState(v.state), old = commentsKey.getState(prevState);
+            // 跟着表格挪过的：等这次改动写进 Y.Doc（同步插件也是在 update 里写的）马上重算相对位置，不等 1 秒——这期间别人一改，按旧的算就丢了
+            if (st !== old && st?.spots.some((s) => s.moved)) queueMicrotask(() => { if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(commentsKey, { refresh: true })); });
             if (v.state.doc !== prevState.doc && (st?.spots.length || st?.pending)) { window.clearTimeout(timer); timer = window.setTimeout(refresh, SETTLE); }
             // 协同的内容刚渲染进来，位置才算得准：这时再报一次（列表为空时上面不会重算）
             if (st?.ready && !old?.ready) ctl.schedule();
