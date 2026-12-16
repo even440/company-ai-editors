@@ -11,6 +11,7 @@
  * 格式（format.tsx，2026-10-27）：字体、字号、文字颜色、底纹、对齐，列表和编号的样式；表格拖竖线调列宽（schema.ts）。
  * 图片（paste.ts，2026-11-11）：截图、复制的图片直接粘贴，图片文件拖进来，工具栏选文件，都是传上去再插在光标处；带图的内容里别人打不开的图片也先传上去。
  * 正文里已经有的 data: 图片（inline-images.ts，2026-11-14）：能改的人打开后传上去换成文件地址，平台存正文时不认 data: 地址。
+ * 表格边上的把手（tablehandles.tsx，2026-12-16）：插入、删除行列，拖动换位置。
  * 查找替换（find.ts、findbar.tsx）、按住 Ctrl 滚滚轮缩放页面（zoom.tsx）、格式刷（painter.ts），2026-12-10；查找和缩放只读的人也能用。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
@@ -36,6 +37,7 @@ import { imageSize, placeImages } from './images';
 import { importToHtml, titleOf } from './import';
 import { anchorNames, anchorOfHref, anchorValue, findAnchor, validAnchor } from './anchors';
 import { ImageResizer } from './imgsize';
+import { TableHandles } from './tablehandles';
 import { CellBgPick, CellVAlignPick, TableMenu } from './tabletools';
 import { caretAfterImage, imagePaste, imagesIn, type HtmlPaste, type PasteHandlers } from './paste';
 import { InlineImages } from './inline-images';
@@ -563,7 +565,7 @@ export function DocEditor({ session: s }: { session: Session }) {
             {ro && showBody ? <p className="note ed-note">你对这篇文档只有阅读权限{cmtOn ? '，可以选中文字加评论' : ''}。</p> : null}
           </article>
           {cmtOn && editor && showBody ? <CommentButton editor={editor} box={bodyBox} made={made} onComment={comment} /> : null}
-          {editable && editor && showBody ? <ImageResizer editor={editor} box={bodyBox} /> : null}
+          {editable && editor && showBody ? <><ImageResizer editor={editor} box={bodyBox} /><TableHandles editor={editor} box={bodyBox} zoom={zoom} /></> : null}
         </div>
         {showBody && editor && (toc.length || (canAi && hasBody)) && !tocOpen ? <TocButton wide={tocWide} onOpen={openToc} /> : null}
         {showBody && editor && find ? <FindBar key={editor.instanceId ?? 'e'} editor={editor} seed={find.seed} focus={find.focus} seq={find.seq} onClose={() => { setFind(null); editor.commands.focus(); }} /> : null}

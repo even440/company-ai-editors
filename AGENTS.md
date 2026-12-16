@@ -46,5 +46,5 @@
 - `npm run build:one -w apps/editors -- <格式>`（只构建一个入口到 `dist-check/`，验证完删掉）
 - 多维表格不碰界面的那部分（内容模型、公式、关联和查找引用、导入 Lark）：`node --experimental-strip-types tools/check-base.mjs`（Node 22.15 以上），最后一行是「全部通过」
 - 表格不碰界面的那部分（数据工具的算法、多人合并、Excel 带样式的导入导出）：`node --experimental-strip-types tools/check-sheet.mjs`，最后一行是「全部通过」
-- 文档导入 Word 时认标题（`doc/headings.ts`）、粘贴带图的内容时从 RTF 和 data: 地址里取图片（`doc/images.ts`）：`node --experimental-strip-types tools/check-doc.mjs`，最后一行是「全部通过」
+- 文档导入 Word 时认标题（`doc/headings.ts`）、粘贴带图的内容时从 RTF 和 data: 地址里取图片（`doc/images.ts`）、表格行列的插入 / 删除 / 挪位置（`doc/tableops.ts`）：`node --experimental-strip-types tools/check-doc.mjs`，最后一行是「全部通过」
 - `node tools/mock-host.mjs` 起假宿主（5180 端口），再 `npm run dev`（5174），打开 http://localhost:5180/host.html?kind=<格式> 就能在假宿主里用编辑器；`node tools/shots.mjs <截图目录> <计划.json>` 截图检查。

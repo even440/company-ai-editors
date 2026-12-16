@@ -3,6 +3,7 @@
  * Word 的标题不一定用叫 heading 1～6 的样式——段落自己写大纲级别、样式起了别的名字、样式是「基于」标题样式建的，都要认成标题。
  * 二是粘贴带图的内容时，从同一次复制的 RTF、从 data: 地址里取出图片本身（images.ts 的 rtfImages、dataImage）。
  * 三是标题里的软换行（toc.ts，2026-11-25）：目录按行列出来，设标题时按行拆开；还有行距（lineheight.ts）认哪些值。
+ * 四是表格的行和列（tableops.ts，2026-12-16）：插入、删除、挪位置，合并过的格子、标题行、列宽都对。
  * 这个仓库没有测试框架，直接用 Node 跑 TypeScript 源码（要 Node 22.15 以上）：
  *   node --experimental-strip-types tools/check-doc.mjs
  * 全部通过时最后一行是「全部通过（N 组）」，有不过的会列出来、退出码是 1。里面的文字都是编的。
@@ -217,6 +218,102 @@ await t('行距：只认工具栏上那几种（数字或字符串），页面�
   assert.deepEqual([1, '1.15', 1.5, '2', 2.5, 3].map(lineHeightOf), [1, 1.15, 1.5, 2, 2.5, 3]);
   assert.deepEqual([1.6, '24px', '', null, '150%', 0].map(lineHeightOf), [null, null, null, null, null, null]);
   assert.deepEqual([1, 1.15, 1.5, 3].map(lineCss), ['1.3', '1.495', '1.95', '3.9']);
+});
+
+/* ---------- 表格的行和列（tableops.ts，2026-12-16） ---------- */
+
+const { tableNodes, TableMap, fixTables } = require('@tiptap/pm/tables');
+const { blockOf, dropsOf, insertAt, moveRange, removeRange, stepOf, tableAt, MOVED } = await import(ED + 'tableops.ts');
+const ts = new Schema({ nodes: { doc: { content: 'block+' }, text: { group: 'inline' }, paragraph: { group: 'block', content: 'inline*' }, ...tableNodes({ tableGroup: 'block', cellContent: 'block+', cellAttributes: { background: { default: null } } }) } });
+/** 'H:' 开头是标题格子；'>2' 结尾跨两列，'v2' 结尾跨两行；w 是每列宽度（没有就是 null） */
+const mk = (rows, w) => {
+  const trs = rows.map((r) => { let c = 0; return ts.node('table_row', null, r.map((x) => {
+    const [, head, text, cs, rs] = /^(H:)?(.*?)(?:>(\d))?(?:v(\d))?$/.exec(x), colspan = Number(cs) || 1, at = c; c += colspan;
+    return ts.node(head ? 'table_header' : 'table_cell', { colspan, rowspan: Number(rs) || 1, colwidth: w ? w.slice(at, at + colspan) : null }, [ts.node('paragraph', null, text ? [ts.text(text)] : [])]);
+  })); });
+  return ts.node('doc', null, [ts.node('paragraph', null, [ts.text('前')]), ts.node('table', null, trs), ts.node('paragraph', null, [ts.text('后')])]);
+};
+/** 每行的格子，写法和 mk 一样 */
+const show = (doc) => { const out = []; doc.child(1).forEach((r) => { const o = []; r.forEach((c) => o.push((c.type.name === 'table_header' ? 'H:' : '') + c.textContent + (c.attrs.colspan > 1 ? `>${c.attrs.colspan}` : '') + (c.attrs.rowspan > 1 ? `v${c.attrs.rowspan}` : ''))); out.push(o); }); return out; };
+const ws = (doc) => { const o = []; doc.child(1).child(0).forEach((c) => o.push(c.attrs.colwidth)); return o; };
+/** 改一下，顺便看改完的表是规整的（除了列宽，fixTables 没有要补的）、文档结构合法；done 是补完列宽以后的（编辑器里每次改完都会补） */
+const edit = (doc, fn) => {
+  const state = EditorState.create({ doc }), tr = state.tr, r = fn(tr, tableAt(doc, doc.child(0).nodeSize));
+  tr.doc.check();
+  tr.doc.descendants((n) => { if (n.type.name === 'table') assert.deepEqual((TableMap.get(n).problems ?? []).filter((x) => x.type !== 'colwidth mismatch'), []); });
+  return { r, doc: tr.doc, tr, done: fixTables(EditorState.create({ doc: tr.doc }))?.doc ?? tr.doc, undo: () => { const b = EditorState.create({ doc: tr.doc }).tr; for (let i = tr.steps.length - 1; i >= 0; i--) b.step(tr.steps[i].invert(tr.docs[i])); return b.doc; } };
+};
+const abc = [['H:甲', 'H:乙', 'H:丙'], ['a1', 'b1', 'c1'], ['a2', 'b2', 'c2'], ['a3', 'b3', 'c3']];
+
+await t('挪行：往下、往上、几行一起；别的行还是原来的节点，选中挪过的那几行', () => {
+  const doc = mk(abc);
+  const d = edit(doc, (tr, x) => moveRange(tr, x, 'row', 1, 2, 4));
+  assert.deepEqual(show(d.doc).map((r) => r[0]), ['H:甲', 'a2', 'a3', 'a1']);
+  // 协同靠「还是不是同一个节点」认哪几行没动（别人正在打的字、评论都在里面）
+  assert.ok(d.doc.child(1).child(1) === doc.child(1).child(2) && d.doc.child(1).child(2) === doc.child(1).child(3) && d.doc.child(1).child(0) === doc.child(1).child(0));
+  assert.ok(d.tr.selection.constructor.name === 'CellSelection' && d.tr.selection.isRowSelection());
+  const picked = []; d.tr.selection.forEachCell((c) => picked.push(c.textContent)); assert.deepEqual(picked.sort(), ['a1', 'b1', 'c1']);
+  assert.deepEqual(show(edit(doc, (tr, x) => moveRange(tr, x, 'row', 2, 4, 1)).doc).map((r) => r[0]), ['H:甲', 'a2', 'a3', 'a1']);
+  assert.ok(d.undo().eq(doc));
+});
+await t('挪列：往右、往左；放回原处、超出范围什么都不动', () => {
+  const doc = mk(abc);
+  assert.deepEqual(show(edit(doc, (tr, x) => moveRange(tr, x, 'col', 0, 1, 3)).doc), [['H:乙', 'H:丙', 'H:甲'], ['b1', 'c1', 'a1'], ['b2', 'c2', 'a2'], ['b3', 'c3', 'a3']]);
+  const l = edit(doc, (tr, x) => moveRange(tr, x, 'col', 1, 3, 0));
+  assert.deepEqual(show(l.doc)[1], ['b1', 'c1', 'a1']);
+  assert.ok(l.tr.selection.isColSelection());
+  for (const [a, b, to] of [[1, 2, 1], [1, 2, 2], [0, 1, 9], [-1, 1, 3], [0, 3, 3]]) { const r = edit(doc, (tr, x) => moveRange(tr, x, 'col', a, b, to)); assert.equal(r.r, false); assert.ok(r.doc.eq(doc)); }
+});
+await t('挪动时标在事务上的位置：原文挪到了哪儿（评论跟着走）', () => {
+  const doc = mk(abc);
+  for (const [axis, a, b, to] of [['row', 1, 2, 4], ['row', 3, 4, 1], ['col', 0, 1, 3], ['col', 2, 3, 1]]) {
+    const { tr } = edit(doc, (x, y) => moveRange(x, y, axis, a, b, to));
+    const ms = tr.getMeta(MOVED);
+    assert.equal(ms.length, axis === 'row' ? 1 : 4);
+    for (const m of ms) assert.equal(tr.doc.textBetween(m.from + m.by, m.to + m.by, '|'), doc.textBetween(m.from, m.to, '|'));
+  }
+});
+await t('标题行：别的行拖到最上面就成了标题行，原来的变普通行；标题列同理；标题格子散着的不管', () => {
+  assert.deepEqual(show(edit(mk(abc), (tr, x) => moveRange(tr, x, 'row', 3, 4, 0)).doc), [['H:a3', 'H:b3', 'H:c3'], ['甲', '乙', '丙'], ['a1', 'b1', 'c1'], ['a2', 'b2', 'c2']]);
+  assert.deepEqual(show(edit(mk(abc), (tr, x) => moveRange(tr, x, 'row', 0, 1, 2)).doc).slice(0, 2), [['H:a1', 'H:b1', 'H:c1'], ['甲', '乙', '丙']]);
+  assert.deepEqual(show(edit(mk([['H:角', 'H:一', 'H:二'], ['H:x', '1', '2']]), (tr, x) => moveRange(tr, x, 'col', 2, 3, 0)).doc), [['H:二', 'H:角', 'H:一'], ['H:2', 'x', '1']]);
+  assert.deepEqual(show(edit(mk([['H:a', 'b'], ['c', 'H:d']]), (tr, x) => moveRange(tr, x, 'row', 0, 1, 2)).doc), [['c', 'H:d'], ['H:a', 'b']]);
+});
+const span = [['H:季', 'H:月', 'H:额'], ['一季v2', '1 月', '120'], ['2 月', '90'], ['二季', '合计>2'], ['三季', '7 月', '150']];
+await t('合并过的格子：跨的那几行一起挪，别的行放不进它中间', () => {
+  const map = TableMap.get(mk(span).child(1));
+  assert.deepEqual(blockOf(map, 'row', 2, 3), [1, 3]); assert.deepEqual(blockOf(map, 'row', 3, 4), [3, 4]); assert.deepEqual(blockOf(map, 'col', 2, 3), [1, 3]);
+  assert.deepEqual(dropsOf(map, 'row'), [true, true, false, true, true, true]); assert.deepEqual(dropsOf(map, 'col'), [true, true, false, true]);
+  assert.deepEqual([stepOf(map, 'row', 3, 4, -1), stepOf(map, 'row', 1, 3, 1), stepOf(map, 'row', 4, 5, 1), stepOf(map, 'row', 0, 1, -1)], [1, 4, -1, -1]);
+  assert.deepEqual(show(edit(mk(span), (tr, x) => moveRange(tr, x, 'row', 1, 3, 5)).doc), [span[0], span[3], span[4], span[1], span[2]]);
+  assert.deepEqual(show(edit(mk(span), (tr, x) => moveRange(tr, x, 'col', 1, 3, 0)).doc), [['H:月', 'H:额', 'H:季'], ['1 月', '120', '一季v2'], ['2 月', '90'], ['合计>2', '二季'], ['7 月', '150', '三季']]);
+  for (const [a, b, to] of [[4, 5, 2], [2, 3, 5]]) assert.equal(edit(mk(span), (tr, x) => moveRange(tr, x, 'row', a, b, to)).r, false);
+});
+await t('列宽：在最上面插行、删第一行、换第一行、挪列以后都还在；每列都有宽度的表里插一列，新的一列有宽度', () => {
+  const w = [100, 200, 300];
+  const top = edit(mk(abc, w), (tr, x) => insertAt(tr, x, 'row', 0));
+  assert.deepEqual(ws(top.done), [[100], [200], [300]]);
+  assert.deepEqual(show(top.doc)[0], ['', '', '']);
+  // 中间插的一行没有宽度，再把它挪到最上面、或者把它上面的都删掉，宽度照样在
+  const mid = edit(mk(abc, w), (tr, x) => insertAt(tr, x, 'row', 1)).done;
+  assert.deepEqual(ws(edit(mid, (tr, x) => moveRange(tr, x, 'row', 1, 2, 0)).done), [[100], [200], [300]]);
+  assert.deepEqual(ws(edit(mid, (tr, x) => removeRange(tr, x, 'row', 0, 1)).done), [[100], [200], [300]]);
+  assert.deepEqual(ws(edit(mk(abc, w), (tr, x) => moveRange(tr, x, 'col', 0, 1, 3)).done), [[200], [300], [100]]);
+  assert.deepEqual(ws(edit(mk(abc, w), (tr, x) => insertAt(tr, x, 'col', 1)).done), [[100], [120], [200], [300]]);
+  assert.deepEqual(ws(edit(mk(abc, w), (tr, x) => removeRange(tr, x, 'col', 1, 2)).done), [[100], [300]]);
+  // 没拖过宽度的表不写宽度
+  assert.deepEqual(ws(edit(mk(abc), (tr, x) => insertAt(tr, x, 'col', 1)).done), [null, null, null, null]);
+});
+await t('插入、删除：光标在新的第一个格子里；插在合并的格子中间时它多跨一行；全删就是删掉表格', () => {
+  const r = edit(mk(abc), (tr, x) => insertAt(tr, x, 'row', 4));
+  assert.equal(show(r.doc).length, 5);
+  assert.equal(r.tr.selection.$from.node(-2), r.doc.child(1).child(4));
+  assert.equal(r.tr.selection.$from.index(-2), 0);
+  assert.deepEqual(show(edit(mk(span), (tr, x) => insertAt(tr, x, 'row', 2)).doc).slice(1, 4), [['一季v3', '1 月', '120'], ['', ''], ['2 月', '90']]);
+  assert.deepEqual(show(edit(mk(abc), (tr, x) => removeRange(tr, x, 'row', 1, 3)).doc).map((x) => x[0]), ['H:甲', 'a3']);
+  assert.deepEqual(show(edit(mk(span), (tr, x) => removeRange(tr, x, 'row', 1, 2)).doc).slice(1, 3), [['一季', '2 月', '90'], ['二季', '合计>2']]);
+  const gone = edit(mk(abc), (tr, x) => { removeRange(tr, x, 'col', 0, 3); });
+  assert.equal(gone.doc.childCount, 2);
 });
 
 console.log(process.exitCode ? '有没通过的' : `全部通过（${n} 组）`);

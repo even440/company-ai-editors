@@ -12,6 +12,9 @@ const p = (t) => ({ type: 'paragraph', content: t ? [text(t)] : [] });
 const h = (t, level = 2) => ({ type: 'heading', attrs: { level }, content: [text(t)] });
 /** 整段加粗的段落：没设成标题、只是看起来像标题的那种（试 AI 识别目录用） */
 const pb = (t) => ({ type: 'paragraph', content: [{ type: 'text', text: t, marks: [{ type: 'bold' }] }] });
+const cell = (t, { head, ...attrs } = {}) => ({ type: head ? 'tableHeader' : 'tableCell', attrs: { colspan: 1, rowspan: 1, colwidth: null, ...attrs }, content: [p(t)] });
+const row = (cells) => ({ type: 'tableRow', content: cells });
+const tbl = (rows) => ({ type: 'table', content: rows.map((r, i) => row(r.map((t) => cell(t, { head: !i })))) });
 const ul = (items) => ({ type: 'bulletList', content: items.map((t) => ({ type: 'listItem', content: [p(t)] })) });
 
 /** 表格示例：Univer 的 IWorkbookData。格子 { v, t, s, f }，t：1 文字、2 数字、3 布尔；样式按 styles 里的编号引用；行列号从 0 起 */
@@ -109,6 +112,16 @@ export const SAMPLES = {
     pb('二、上架'), p('按库位图把货放到指定的货架，扫码登记。'), ul(['重的放下层，轻的放上层。', '同一个批次放在一起。']),
     pb('第二章 出库'), pb('一、拣货'), p('按拣货单的顺序走，一次拣完一张单。'), pb('二、复核和打包'), pb('1. 复核'), p('扫码核对型号和数量。'), pb('2. 打包'), p('易碎品加泡沫，箱外贴易碎标识。'),
     pb('第三章 盘点'), p('每月最后一个工作日盘点一次，差异当天查清。'),
+  ] } },
+  // 带表格的文档：试表格边上的把手（插入、删除、拖动行列）。第二张表有合并的格子，第三张每列都拖过宽度、比正文宽
+  'demo-doc-table': { kind: 'doc', title: '接口清单（带表格）', content: { type: 'doc', content: [
+    h('查询接口'), p('下面这张表比较长，滚下去以后列的把手贴在顶上。'),
+    tbl([['模块', '接口', '用途', '权限'], ...['库存 商品库存 还有多少可用', '库存 商品库龄 积压的有哪些', '订单 店铺列表 授权了哪些店铺', '订单 订单列表 今天有多少单', '订单 订单详情 单笔核对', '商品 查询商品 尺寸和重量', '分销 分销商品 哪些可以认领', '分销 分销库存 共享和买断各多少', '出库 出库单列表 哪些异常', '出库 出库单详情 打包了吗', '出库 创建出库单 对话式建单', '入库 入库单列表 超过三天没上架', '入库 入库单详情 少收了哪些', '入库 创建入库单 对话式建单'].map((l) => [...l.split(' '), l.includes('创建') ? '可写' : '只读'])]),
+    h('合并过的表'),
+    { type: 'table', content: [row([cell('季度', { head: true }), cell('月份', { head: true }), cell('金额', { head: true })]), row([cell('一季度', { rowspan: 2 }), cell('1 月'), cell('120')]), row([cell('2 月'), cell('90')]), row([cell('二季度'), cell('合计 210', { colspan: 2 })]), row([cell('三季度'), cell('7 月'), cell('150')])] },
+    h('宽表'),
+    { type: 'table', content: [0, 1, 2].map((r) => row([0, 1, 2, 3, 4, 5].map((c) => cell(r ? `${r} 行 ${c + 1} 列` : `第 ${c + 1} 列`, { head: !r, colwidth: [180] })))) },
+    p('表格后面的一段。'),
   ] } },
   'demo-doc-import': { kind: 'doc', title: '产品需求说明', content: {}, sampleImport: 'sample.docx' },
   'demo-sheet': { kind: 'sheet', title: '华东区 Q4 商机跟进表', content: sheetSample() },

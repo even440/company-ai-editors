@@ -29,6 +29,7 @@ check: '<path d="M3.5 8.5l3 3 6-7"/>', x: '<path d="M4 4l8 8M12 4l-8 8"/>', paus
     merge: '<rect x="2.5" y="3.5" width="11" height="9" rx="1.2"/><path d="M5 8h6M6.5 6.5L5 8l1.5 1.5M9.5 6.5L11 8 9.5 9.5"/>', split: '<rect x="2.5" y="3.5" width="11" height="9" rx="1.2"/><path d="M8 3.5v9M5.8 6.7L4.5 8l1.3 1.3M10.2 6.7L11.5 8l-1.3 1.3"/>',
     valigntop: '<path d="M2.5 3h11M8 13V6M5.5 8.5L8 6l2.5 2.5"/>', valignmiddle: '<path d="M2.5 8h11M8 2.5v3M6.5 4L8 5.5 9.5 4M8 13.5v-3M6.5 12L8 10.5 9.5 12"/>', valignbottom: '<path d="M2.5 13h11M8 3v7M5.5 7.5L8 10l2.5-2.5"/>',
     arrowdown: '<path d="M8 3v9.5M4 8.5l4 4 4-4"/>', arrowleft: '<path d="M13 8H3M6.5 4.5L3 8l3.5 3.5"/>',
+    moveup: '<path d="M3.5 3h9M8 13V6M5 9l3-3 3 3"/>', movedown: '<path d="M3.5 13h9M8 3v7M5 7l3 3 3-3"/>', moveleft: '<path d="M3 3.5v9M13 8H6M9 5L6 8l3 3"/>', moveright: '<path d="M13 3.5v9M3 8h7M7 5l3 3-3 3"/>',
     left: '<path d="M10 3.5L5.5 8 10 12.5"/>', folder: '<path d="M2.5 4.5h4l1.5 1.5h5.5v6.5h-11v-8z"/>',
     share: '<circle cx="4" cy="8" r="1.7"/><circle cx="12" cy="4" r="1.7"/><circle cx="12" cy="12" r="1.7"/><path d="M5.5 7.2l5-2.5M5.5 8.8l5 2.5"/>',
     video: '<rect x="2" y="4.5" width="8.5" height="7" rx="1.5"/><path d="M10.5 7l3.5-2v6l-3.5-2"/>', pen: '<path d="M3 13l.6-2.8L10.8 3a1.2 1.2 0 011.7 0l.5.5a1.2 1.2 0 010 1.7L5.8 12.4 3 13z"/>',
