@@ -27,6 +27,12 @@ const zh = {
   total: '答卷数', today: '今天新增', last: '最近一份', status: '状态', avgPre: '平均 ', avgPost: ' 分', stars: (k: number) => `${k} 星`,
   noAnswer: '还没有人回答', more: (n: number) => `还有 ${n} 条，导出后查看全部`, answered: (n: number) => `${n} 人回答`,
   exportBtn: '导出答卷', reading: '读取中…', refresh: '刷新', noneYet: '还没有收到答卷，把填写链接发出去吧。', afterPublish: '发布后才会收到答卷。',
+  att: {
+    title: '附加文档', add: '附加文档', modal: '附加文档', upload: '从电脑上传', or: '或者选一份在线文档', search: '搜标题、内容，或者粘贴文档链接', none: '没有找到能附加的文档', recent: '最近打开过的', noRecent: '还没有最近打开过的文档，搜一下试试',
+    uploading: (n: number) => `正在上传 ${n} 个文件…`, uploadFail: '上传失败：', readFail: '读取文档失败：', full: (n: number) => `每处最多附加 ${n} 份，多出来的没有加上`, added: '已附加', done: '完成',
+    open: '打开', remove: '移除', download: '下载', gone: '文档已删除', noPerm: '没有权限，点开可以申请', closed: '暂时打不开',
+    shutPeople: (n: number) => `还有 ${n} 位同事打不开这份文档`, shutOutside: '集团外的人打不开这份文档', share: '去设置分享',
+  },
   x: { no: '序号', user: '填写人', at: '提交时间', sheet: '答卷', qs: '题目', type: '题型', req: '必答', yes: '是', no2: '否', opts: '选项', file: '（答卷）' },
 };
 export type SurveyText = typeof zh;
@@ -57,6 +63,12 @@ const en: SurveyText = {
   total: 'Responses', today: 'New today', last: 'Latest', status: 'Status', avgPre: 'Average ', avgPost: '', stars: (k) => (k === 1 ? '1 star' : `${k} stars`),
   noAnswer: 'No answers yet', more: (n) => `${n} more — export to see all`, answered: (n) => `${n} answered`,
   exportBtn: 'Export responses', reading: 'Loading…', refresh: 'Refresh', noneYet: 'No responses yet. Send out the response link.', afterPublish: 'Responses arrive after you publish.',
+  att: {
+    title: 'Attachments', add: 'Attach document', modal: 'Attach document', upload: 'Upload from computer', or: 'Or choose an online document', search: 'Search title or content, or paste a document link', none: 'No documents found', recent: 'Recently opened', noRecent: 'No recently opened documents. Try searching.',
+    uploading: (n) => (n === 1 ? 'Uploading 1 file…' : `Uploading ${n} files…`), uploadFail: 'Upload failed: ', readFail: 'Couldn’t load documents: ', full: (n) => `Up to ${n} attachments in each place. The extra ones weren’t added.`, added: 'Attached', done: 'Done',
+    open: 'Open', remove: 'Remove', download: 'Download', gone: 'Document deleted', noPerm: 'No access — open it to request access', closed: 'Not available right now',
+    shutPeople: (n) => (n === 1 ? '1 colleague can’t open this document' : `${n} colleagues can’t open this document`), shutOutside: 'People outside the group can’t open this document', share: 'Change sharing',
+  },
   x: { no: 'No.', user: 'Respondent', at: 'Submitted at', sheet: 'Responses', qs: 'Questions', type: 'Type', req: 'Required', yes: 'Yes', no2: 'No', opts: 'Options', file: ' (responses)' },
 };
 
@@ -86,6 +98,12 @@ const pt: SurveyText = {
   total: 'Respostas', today: 'Novas hoje', last: 'Mais recente', status: 'Status', avgPre: 'Média ', avgPost: '', stars: (k) => (k === 1 ? '1 estrela' : `${k} estrelas`),
   noAnswer: 'Ninguém respondeu ainda', more: (n) => `Mais ${n} — exporte para ver todas`, answered: (n) => (n === 1 ? '1 resposta' : `${n} respostas`),
   exportBtn: 'Exportar respostas', reading: 'Carregando…', refresh: 'Atualizar', noneYet: 'Nenhuma resposta ainda. Envie o link de resposta.', afterPublish: 'As respostas chegam depois que você publicar.',
+  att: {
+    title: 'Anexos', add: 'Anexar documento', modal: 'Anexar documento', upload: 'Enviar do computador', or: 'Ou escolha um documento online', search: 'Busque por título ou conteúdo, ou cole o link do documento', none: 'Nenhum documento encontrado', recent: 'Abertos recentemente', noRecent: 'Nenhum documento aberto recentemente. Faça uma busca.',
+    uploading: (n) => (n === 1 ? 'Enviando 1 arquivo…' : `Enviando ${n} arquivos…`), uploadFail: 'Falha no envio: ', readFail: 'Falha ao carregar os documentos: ', full: (n) => `Até ${n} anexos em cada lugar. Os excedentes não foram adicionados.`, added: 'Anexado', done: 'Concluir',
+    open: 'Abrir', remove: 'Remover', download: 'Baixar', gone: 'Documento excluído', noPerm: 'Sem permissão — abra para solicitar acesso', closed: 'Indisponível no momento',
+    shutPeople: (n) => (n === 1 ? '1 colega não consegue abrir este documento' : `${n} colegas não conseguem abrir este documento`), shutOutside: 'Pessoas de fora do grupo não conseguem abrir este documento', share: 'Ajustar compartilhamento',
+  },
   x: { no: 'Nº', user: 'Participante', at: 'Enviado em', sheet: 'Respostas', qs: 'Perguntas', type: 'Tipo', req: 'Obrigatória', yes: 'Sim', no2: 'Não', opts: 'Opções', file: ' (respostas)' },
 };
 
@@ -115,6 +133,12 @@ const ja: SurveyText = {
   total: '回答数', today: '今日の新規', last: '最新の回答', status: '状態', avgPre: '平均 ', avgPost: ' 点', stars: (k) => `星 ${k}`,
   noAnswer: 'まだ回答がありません', more: (n) => `ほか ${n} 件。すべて見るにはエクスポートしてください`, answered: (n) => `${n} 人が回答`,
   exportBtn: '回答をエクスポート', reading: '読み込み中…', refresh: '更新', noneYet: 'まだ回答がありません。回答用リンクを送りましょう。', afterPublish: '公開すると回答が集まります。',
+  att: {
+    title: '添付ドキュメント', add: 'ドキュメントを添付', modal: 'ドキュメントを添付', upload: 'パソコンからアップロード', or: 'またはオンラインドキュメントを選択', search: 'タイトルや内容で検索、またはリンクを貼り付け', none: '添付できるドキュメントが見つかりません', recent: '最近開いたもの', noRecent: '最近開いたドキュメントはありません。検索してください',
+    uploading: (n) => `${n} 件のファイルをアップロード中…`, uploadFail: 'アップロードに失敗しました：', readFail: 'ドキュメントの読み込みに失敗しました：', full: (n) => `添付は 1 か所につき ${n} 件までです。超えた分は追加されませんでした`, added: '添付済み', done: '完了',
+    open: '開く', remove: '削除', download: 'ダウンロード', gone: 'ドキュメントは削除されました', noPerm: '権限がありません。開くと申請できます', closed: '現在開けません',
+    shutPeople: (n) => `${n} 人の同僚がこのドキュメントを開けません`, shutOutside: 'グループ外の人はこのドキュメントを開けません', share: '共有設定へ',
+  },
   x: { no: '番号', user: '回答者', at: '送信日時', sheet: '回答', qs: '質問', type: '種類', req: '必須', yes: 'はい', no2: 'いいえ', opts: '選択肢', file: '（回答）' },
 };
 
@@ -144,6 +168,12 @@ const ko: SurveyText = {
   total: '응답 수', today: '오늘 신규', last: '최근 응답', status: '상태', avgPre: '평균 ', avgPost: '점', stars: (k) => `별 ${k}개`,
   noAnswer: '아직 응답이 없습니다', more: (n) => `외 ${n}건 — 전체는 내보내서 확인하세요`, answered: (n) => `${n}명 응답`,
   exportBtn: '응답 내보내기', reading: '불러오는 중…', refresh: '새로 고침', noneYet: '아직 받은 응답이 없습니다. 응답 링크를 보내 보세요.', afterPublish: '게시한 뒤에 응답을 받을 수 있습니다.',
+  att: {
+    title: '첨부 문서', add: '문서 첨부', modal: '문서 첨부', upload: '컴퓨터에서 업로드', or: '또는 온라인 문서 선택', search: '제목·내용을 검색하거나 문서 링크를 붙여넣으세요', none: '첨부할 수 있는 문서를 찾지 못했습니다', recent: '최근에 연 문서', noRecent: '최근에 연 문서가 없습니다. 검색해 보세요',
+    uploading: (n) => `파일 ${n}개 업로드 중…`, uploadFail: '업로드하지 못했습니다: ', readFail: '문서를 불러오지 못했습니다: ', full: (n) => `한 곳에 최대 ${n}개까지 첨부할 수 있습니다. 초과한 문서는 추가되지 않았습니다`, added: '첨부됨', done: '완료',
+    open: '열기', remove: '제거', download: '다운로드', gone: '삭제된 문서입니다', noPerm: '권한이 없습니다. 열어서 요청할 수 있습니다', closed: '지금은 열 수 없습니다',
+    shutPeople: (n) => `동료 ${n}명이 이 문서를 열 수 없습니다`, shutOutside: '그룹 외부 사람은 이 문서를 열 수 없습니다', share: '공유 설정하기',
+  },
   x: { no: '번호', user: '응답자', at: '제출 시간', sheet: '응답', qs: '질문', type: '유형', req: '필수', yes: '예', no2: '아니요', opts: '옵션', file: ' (응답)' },
 };
 

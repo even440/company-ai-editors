@@ -26,6 +26,12 @@ export interface FlowRow { id: string; name: string; enabled: boolean; def: unkn
 export type FlowStatus = 'ok' | 'fail' | 'stop';
 /** 一次运行：on 是什么触发的，title 是触发它的那条记录，steps 是跑过的每一步和结果 */
 export interface FlowRun { id: string; at: string; status: FlowStatus; ms: number; on: string; title: string; error: string; steps: { id: string; ok: boolean; note: string }[] }
+/**
+ * 宿主里的另一份在线内容（问卷里附加的文档，2026-12-17）：选文档时的一条，或者附加着的一份现在的样子。
+ * open 是当前的人打不打得开，打不开时 title 是空的；url 只给不登录的外部填写人（成员点开由宿主打开，见 open-doc）；
+ * shut 只给能改问卷的人：能填问卷、却打不开这份文档的同事有几个，问卷对外了而这份文档没对外
+ */
+export interface LinkedDoc { id: string; kind: Kind; title: string; open: boolean; where?: string; url?: string; shut?: { people: number; outside: boolean } }
 /** 附在内容上的文件（上传的文件本身，或导入前的源文件） */
 export interface EditorFile { id: string; name: string; size: number; mime: string; url: string }
 
@@ -159,6 +165,11 @@ export type EditorToHost =
   | { type: 'present'; users: PresenceUser[] }
   | { type: 'error'; message: string }
   | { type: 'navigate'; docId: string }
+  /**
+   * 在宿主页面上盖一层打开另一份内容（问卷里附加的在线文档）：不能像 navigate 那样跳走，填到一半的问卷会丢。share 为真时打开它的分享设置。
+   * 关掉以后宿主发 linked-changed。只在宿主有 GET /docs 接口时才会发
+   */
+  | { type: 'open-doc'; target: string; title?: string; share?: boolean }
   /** 打开一个会话（多维表格里点了群组字段的群）：宿主跳到消息里的这个群；不认的宿主什么都不做 */
   | { type: 'open-chat'; convId: string }
   | { type: 'request'; what: 'share' | 'ai' | 'history' | 'close' }
@@ -208,6 +219,8 @@ export type HostToEditor =
    * 之后评论有增删、解决状态变了就再发
    */
   | { type: 'comments'; items: CommentItem[] }
+  /** 附加的在线文档可能变了（看过、申请过权限、改过分享）：重新问一遍打不打得开 */
+  | { type: 'linked-changed' }
   /** 让某条评论成为当前评论：滚到它的位置、高亮加重（已解决的也会临时显示出来）；cid 为空字符串时取消 */
   | { type: 'comment-focus'; cid: string }
   /** 宿主的评论框开着时临时高亮的范围（一般就是 comment-new 里的锚点）；null 清掉 */

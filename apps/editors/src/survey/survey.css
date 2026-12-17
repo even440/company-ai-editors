@@ -20,7 +20,33 @@ textarea.sv-desc-t[readonly] { cursor: default; }
 .sv-rules:disabled { opacity: .6; }
 .sv-stats .tile-v .chip { font-size: 13px; height: 26px; }
 .sv-stats .card-h h2 { overflow-wrap: anywhere; }
+/* 附加的文档（att.tsx）：一份一行，名字太长省略；填写页和编辑页一样 */
+.sv-atts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sv-att { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); min-width: 0; }
+.sv-att-r { display: flex; align-items: center; gap: 8px; padding: 6px 8px; min-width: 0; }
+.sv-att-o { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; text-decoration: none; }
+a.sv-att-o, button.sv-att-o { cursor: pointer; }
+a.sv-att-o:hover .sv-att-n, button.sv-att-o:hover .sv-att-n { color: var(--accent); }
+.sv-att-ic { flex: none; display: grid; }
+.sv-att-ic img { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; background: var(--chip-bg); }
+.sv-att-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sv-att-s { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.sv-att.gone .sv-att-n { color: var(--ink-3); text-decoration: line-through; }
+.sv-att-w { margin: 0; padding: 0 10px 8px; display: flex; align-items: flex-start; gap: 6px; font-size: 12.5px; line-height: 18px; color: var(--warn-ink); }
+.sv-att-w .ic { width: 14px; height: 14px; margin-top: 2px; flex: none; }
+.sv-att-w span { min-width: 0; }
+.sv-att-l { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
+.sv-att-add { align-self: flex-start; }
+.sv-att-up { align-self: flex-start; }
+.sv-att-p { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow: auto; }
+.sv-att-p > .muted { padding: 10px 8px; font-size: 13px; }
+.sv-att-p .pick-i { border: 0; background: none; font: inherit; color: inherit; text-align: left; }
+.sv-att-p .pick-i:disabled { opacity: .6; cursor: default; }
+.sv-att-v { display: grid; place-items: center; min-height: 160px; }
+.sv-att-v img { max-width: 100%; max-height: calc(100vh - 220px); object-fit: contain; border-radius: 8px; }
 @media (max-width: 600px) {
+  /* 手机上脚上那一行放不下：附加文档换到自己一行 */
+  .sv-qf { flex-wrap: wrap; }
   .sv-fill { padding: 16px; }
   .sv-fill h2 { font-size: 18px; }
   .sv-qh { flex-wrap: wrap; }

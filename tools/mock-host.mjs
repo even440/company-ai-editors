@@ -174,6 +174,12 @@ http.createServer(async (req, res) => {
       console.log(`[识别目录] ${doc.id} 交来 ${(b.lines || []).length} 行、前面的标题 ${(b.before || []).length} 个 → 认出 ${items.length} 个`);
       json(res, 200, { items, mock: true }); return;
     }
+    // 在线文档：选（?q=）从示例里挑；附加着的（?ids=）按编号给现状——画板当作打不开，流程图当作外面的人打不开、还有 3 个同事打不开
+    if (p === '/docs' && req.method === 'GET') {
+      const ids = url.searchParams.get('ids'), q = (url.searchParams.get('q') || '').toLowerCase(), all = [...docs.values()].filter((d) => d.id !== doc.id);
+      if (ids === null) { json(res, 200, { docs: all.filter((d) => !q || d.title.toLowerCase().includes(q)).slice(0, 20).map((d) => ({ id: d.id, kind: d.kind, title: d.title, open: true, where: '我的空间' })) }); return; }
+      json(res, 200, { docs: ids.split(',').flatMap((id) => { const d = docs.get(id); if (!d) return []; const open = d.kind !== 'board'; return [{ id, kind: d.kind, title: open ? d.title : '', open, ...(readonly ? {} : { shut: { people: d.kind === 'flow' ? 3 : 0, outside: d.kind === 'flow' } }) }]; }) }); return;
+    }
     if (p === '/asset' && req.method === 'POST') {
       const body = await readBody(req);
       const fd = await new Response(body, { headers: { 'content-type': req.headers['content-type'] } }).formData();

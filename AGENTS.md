@@ -9,7 +9,7 @@
 - `apps/editors/src/<格式>/`：这种格式的组件、内容格式说明 `README.md`、导入导出。
 - `apps/editors/src/shell/`：会话（`session.tsx`：`mount`、`useSession`、`useHost`、`useTheme`）、组件（`ui.tsx`：`Icon`、`TT`、`Toolbar`、`Select`、`Toggle`、`Field`、`Modal`、`Confirm`、`toast`、`Toaster`）、图标（`icons.ts`，和平台共用的 16×16 描边图标）、样式（`base.css` 是平台的全套样式，`shell.css` 是编辑器外壳）。
 - `apps/slides`：PPTist 的 fork（Vue 3）。改动尽量集中在 `src/cai/` 和少数几个接入点，每处改动在 `apps/slides/CHANGES.md` 里记一行，方便以后合并上游。
-- `tools/mock-host.mjs`：假宿主，不用平台也能开发；`tools/shots.mjs`：无界面 Chrome 截图；`tools/check-base.mjs`：多维表格的自测；`tools/check-doc.mjs`：文档的自测（导入 Word 时认标题、粘贴带图的内容时取出图片）；`tools/check-sheet.mjs`：表格的自测。
+- `tools/mock-host.mjs`：假宿主，不用平台也能开发；`tools/shots.mjs`：无界面 Chrome 截图；`tools/check-base.mjs`：多维表格的自测；`tools/check-doc.mjs`：文档的自测（导入 Word 时认标题、粘贴带图的内容时取出图片）；`tools/check-sheet.mjs`：表格的自测；`tools/check-survey.mjs`：问卷的自测。
 
 ## 页面怎么写
 
@@ -32,7 +32,7 @@
 | sheet | Univer 的 `IWorkbookData`（`univerAPI.getActiveWorkbook().save()` 的结果） | 每个工作表每行的格子值 |
 | slides | PPTist 的 `{ title, theme, slides, viewportSize, viewportRatio }` | 每页的文字元素 |
 | base | `{ tid, name, fields: Field[], records: { id, v: Record<fieldId, value>, ct, ut, cb, ub, imgs?: 文本字段里贴的图片 }[], views: View[], tables?: 第二张起的数据表[] }`；字段类型 29 种（文本、单选、多选、人员、群组、日期、附件、数字、复选框、链接、公式、查找引用、流程、按钮、自动编号、电话、邮箱、地理位置、条码、签字、进度、货币、评分、双向 / 单向关联、创建人、修改人、创建时间、修改时间），见 `src/base/README.md` | 每条记录的值按字段拼；几张表时每张前面一行【表名】 |
-| survey | `{ desc, qs: Question[], set: { anon, once, due } }`；答卷不在 content 里，走 `responses` 接口 | 题目和选项 |
+| survey | `{ desc, att?: Att[], qs: Question[], set: { anon, once, due } }`，题目也可以带 `att`（附加的文档）；答卷不在 content 里，走 `responses` 接口 | 题目、选项和附件名字 |
 | mind | `{ root: 节点, layout, theme, mode: 'map' \| 'outline' }`，节点是 simple-mind-map 的 `{ data: { text, … }, children }` | 所有节点的文字 |
 | board | `{ elements, appState: { viewBackgroundColor, … }, files }`（Excalidraw 的序列化结果，appState 只留和内容有关的字段） | 文字元素 |
 | flow | X6 的 `graph.toJSON()`：`{ cells }` | 节点文字和连线标签 |
@@ -46,5 +46,6 @@
 - `npm run build:one -w apps/editors -- <格式>`（只构建一个入口到 `dist-check/`，验证完删掉）
 - 多维表格不碰界面的那部分（内容模型、公式、关联和查找引用、导入 Lark）：`node --experimental-strip-types tools/check-base.mjs`（Node 22.15 以上），最后一行是「全部通过」
 - 表格不碰界面的那部分（数据工具的算法、多人合并、Excel 带样式的导入导出）：`node --experimental-strip-types tools/check-sheet.mjs`，最后一行是「全部通过」
+- 问卷不碰界面的那部分（附加文档的内容模型）：`node --experimental-strip-types tools/check-survey.mjs`，最后一行是「全部通过」
 - 文档导入 Word 时认标题（`doc/headings.ts`）、粘贴带图的内容时从 RTF 和 data: 地址里取图片（`doc/images.ts`）、表格行列的插入 / 删除 / 挪位置（`doc/tableops.ts`）：`node --experimental-strip-types tools/check-doc.mjs`，最后一行是「全部通过」
 - `node tools/mock-host.mjs` 起假宿主（5180 端口），再 `npm run dev`（5174），打开 http://localhost:5180/host.html?kind=<格式> 就能在假宿主里用编辑器；`node tools/shots.mjs <截图目录> <计划.json>` 截图检查。

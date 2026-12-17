@@ -7,13 +7,14 @@ import type { Session, SurveyResponse } from '@cai/bridge';
 import { useHost } from '../shell/session';
 import { Toaster, cx, toast } from '../shell/ui';
 import { applyAi, parseQuestions } from './ai';
+import { LinkedDocs } from './att';
 import { EditTab } from './EditTab';
 import { FillTab } from './FillTab';
 import { T } from './i18n';
 import { SetTab } from './SetTab';
 import { StatsTab } from './StatsTab';
 import { exportXlsx } from './export';
-import { GEN_QUESTIONS, dueOver, fmtDue, normalize, plainOf, type Answers, type SurveyContent } from './model';
+import { GEN_QUESTIONS, dueOver, fmtDue, linkedIds, normalize, plainOf, type Answers, type SurveyContent } from './model';
 import './survey.css';
 
 type Tab = 'edit' | 'fill' | 'stats' | 'set';
@@ -106,8 +107,9 @@ export function SurveyEditor({ session: s }: { session: Session }) {
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => { body.current?.scrollTo(0, 0); }, [tab]);
 
-  if (fill) return <div className="ed"><div className="ed-body"><div className="sv"><div className="sv-body">{fillView}</div></div></div><Toaster /></div>;
-  return <div className="ed">
+  const ids = linkedIds(c);
+  if (fill) return <LinkedDocs ids={ids}><div className="ed"><div className="ed-body"><div className="sv"><div className="sv-body">{fillView}</div></div></div><Toaster /></div></LinkedDocs>;
+  return <LinkedDocs ids={ids}><div className="ed">
     <div className="ed-body" ref={body}>
       <div className="sv">
         {/* 答卷只给能编辑问卷的人看（宿主的接口也这么限制），只读时不显示「数据统计」 */}
@@ -121,5 +123,5 @@ export function SurveyEditor({ session: s }: { session: Session }) {
       </div>
     </div>
     <Toaster />
-  </div>;
+  </div></LinkedDocs>;
 }

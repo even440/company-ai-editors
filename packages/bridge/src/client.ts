@@ -1,5 +1,5 @@
 /** 调宿主接口：所有请求带编辑令牌。跨域部署时宿主要允许这个来源 */
-import type { ChatGroup, DirectoryUser, EditorDoc, EditorFile, FlowRow, FlowRun, FlowStatus, OutlineBody, OutlineResult, PresenceUser, SaveBody, SaveConflict, SaveResult, SurveyResponse } from './protocol';
+import type { ChatGroup, DirectoryUser, EditorDoc, EditorFile, FlowRow, FlowRun, FlowStatus, LinkedDoc, OutlineBody, OutlineResult, PresenceUser, SaveBody, SaveConflict, SaveResult, SurveyResponse } from './protocol';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public data?: unknown) { super(message); }
@@ -101,6 +101,13 @@ export class EditorClient {
   runFlow(id: string, body: { rid?: string; button?: boolean }): Promise<{ status: FlowStatus; error: string }> { return this.request('POST', `/flows/${encodeURIComponent(id)}/run`, body); }
   /** AI 识别目录：把文档里的短段落交给宿主的模型，认出哪些是标题、各是几级。宿主没有这个接口时抛 ApiError(404 / 405) */
   outline(body: OutlineBody): Promise<OutlineResult> { return this.request('POST', '/outline', body); }
+  /** 选宿主里的在线文档（问卷的「附加文档」）：q 是空的给最近打开过的，也可以是文档的链接。宿主没有这个接口（旧的宿主）时返回 null，编辑器就只能上传文件 */
+  async pickDocs(q: string): Promise<{ docs: LinkedDoc[] } | null> { return this.optional(`/docs?q=${encodeURIComponent(q)}`); }
+  /** 附加着的几份在线文档现在叫什么、打不打得开；不在了的不返回。旧的宿主返回 null */
+  async linkedDocs(ids: string[]): Promise<{ docs: LinkedDoc[] } | null> { return this.optional(`/docs?ids=${ids.map(encodeURIComponent).join(',')}`); }
+  private async optional<T>(path: string): Promise<T | null> {
+    try { return await this.request<T>('GET', path); } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return null; throw e; }
+  }
   responses(): Promise<{ responses: SurveyResponse[] }> { return this.request('GET', '/responses'); }
   respond(answers: Record<string, unknown>): Promise<{ id: string; count: number }> { return this.request('POST', '/responses', { answers }); }
   /** 问卷的收集状态 */
