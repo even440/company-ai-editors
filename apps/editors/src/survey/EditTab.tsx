@@ -1,8 +1,9 @@
-/** 编辑页签：说明、题目列表（题型、选项、必答、上下移动、复制、删除）、添加各题型 */
+/** 编辑页签：说明、题目列表（题型、选项、必答、附加文档、上下移动、复制、删除）、添加各题型 */
 import { Icon, Select, TT, Toggle, cx, toast } from '../shell/ui';
+import { AttAdd, AttList } from './att';
 import { Editable, EditableArea } from './Editable';
 import { T } from './i18n';
-import { QT, QTYPES, defaultOpts, hasOpts, newQuestion, qid, type QType, type SurveyContent } from './model';
+import { QT, QTYPES, addAtts, defaultOpts, delAtt, hasOpts, newQuestion, qid, type Att, type QType, type SurveyContent } from './model';
 
 interface Props { c: SurveyContent; ro: boolean; update: (fn: (c: SurveyContent) => void) => void }
 
@@ -14,8 +15,16 @@ export function EditTab({ c, ro, update }: Props) {
   const delOpt = (i: number, j: number) => { if ((c.qs[i].opts?.length ?? 0) <= 2) { toast(T.keepTwoOpts); return; } update((c) => { c.qs[i].opts!.splice(j, 1); }); };
   const addOpt = (i: number) => update((c) => { const o = c.qs[i].opts!; o.push(T.opt(o.length + 1)); });
 
+  // 说明的附件（qid 为 null）和某道题的：传文件要一会儿，中间题目可能挪了位置、删了，按编号找
+  const at = (c: SurveyContent, q: string | null) => (q === null ? c : c.qs.find((x) => x.id === q));
+  const attach = (q: string | null, add: Att[]) => { let left = 0; update((c) => { const to = at(c, q); if (to) left = addAtts(to, add); }); return left; };
+  const detach = (q: string | null, id: string) => update((c) => { const from = at(c, q); if (from) delAtt(from, id); });
+
   return <div className="sv-edit">
-    <div className="sv-desc"><span className="muted">{T.desc}</span><EditableArea className="sv-desc-t" label={T.descLabel} ph={T.descPh} value={c.desc} disabled={ro} onChange={(v) => update((c) => { c.desc = v; })} /></div>
+    <div className="sv-desc"><span className="muted">{T.desc}</span><EditableArea className="sv-desc-t" label={T.descLabel} ph={T.descPh} value={c.desc} disabled={ro} onChange={(v) => update((c) => { c.desc = v; })} />
+      <AttList list={c.att} onRemove={ro ? undefined : (id) => detach(null, id)} />
+      {ro ? null : <AttAdd list={c.att} onAdd={(a) => attach(null, a)} />}
+    </div>
     {c.qs.map((q, i) => <div className="sv-q" key={q.id} data-q={q.id}>
       <div className="sv-qh">
         <span className="sv-n">{i + 1}</span>
@@ -34,8 +43,10 @@ export function EditTab({ c, ro, update }: Props) {
         : q.type === 'rate' ? <div className="sv-stars" aria-hidden="true">{[1, 2, 3, 4, 5].map((k) => <span key={k}>★</span>)}<span className="muted">{T.rateHint}</span></div>
         : q.type === 'date' ? <div className="sv-ph">{T.datePh}</div>
         : <div className="sv-ph">{T.textPh}</div>}
+      <AttList list={q.att} onRemove={ro ? undefined : (id) => detach(q.id, id)} />
       {ro ? null : <div className="sv-qf">
         <Toggle checked={q.req} onChange={(v) => update((c) => { c.qs[i].req = v; })} label={T.req} />
+        <AttAdd list={q.att} onAdd={(a) => attach(q.id, a)} />
         <span className="spacer" />
         <button type="button" className="btn ghost sm icon-only" aria-label={T.up} title={T.up} disabled={i === 0} onClick={() => move(i, -1)}><Icon name="up" /></button>
         <button type="button" className="btn ghost sm icon-only" aria-label={T.down} title={T.down} disabled={i === c.qs.length - 1} onClick={() => move(i, 1)}><Icon name="down" /></button>

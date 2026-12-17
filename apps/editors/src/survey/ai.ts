@@ -103,7 +103,7 @@ export function parseQuestions(text: string): { desc: string; qs: Question[] } |
 export function isBlank(c: SurveyContent): boolean {
   if (c.qs.length !== 1 || c.desc.trim()) return false;
   const q = c.qs[0];
-  return !q.req && q.type === 'single' && DEFAULT_TITLES.has(q.t) && (q.opts ?? []).every((o) => DEFAULT_OPTS.has(o));
+  return !q.req && !q.att?.length && q.type === 'single' && DEFAULT_TITLES.has(q.t) && (q.opts ?? []).every((o) => DEFAULT_OPTS.has(o));
 }
 
 /** 把认出的题放进问卷：空问卷替换默认题，否则加在后面；问卷还没有说明时用 AI 写的 */

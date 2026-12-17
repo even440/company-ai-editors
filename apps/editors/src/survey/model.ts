@@ -1,14 +1,21 @@
 /**
  * 问卷的数据：content = { desc, qs, set }。答卷不在 content 里，走宿主的 responses 接口。
  */
-import type { SurveyResponse } from '@cai/bridge';
+import type { Kind, SurveyResponse } from '@cai/bridge';
 import { lang, listSep } from '../shell/i18n';
 import { T } from './i18n';
 
 export type QType = 'single' | 'multi' | 'select' | 'text' | 'rate' | 'date';
-export interface Question { id: string; type: QType; t: string; opts?: string[]; req: boolean }
+/**
+ * 附加的文档（2026-12-17，用户：「问卷里支持附加文档」）：说明下面、每道题下面都能放。
+ * src 是 file（上传的文件，id 是文件编号）或 doc（宿主里的在线文档，id 是内容编号，kind 是格式）。
+ * 不存地址（带令牌、会过期），打开时现拼；name 是附加那一刻的名字，在线文档改了名按现在的显示（useLinked）。
+ * 平台要从 content 里认出这些文件（platform 的 modules/docs/doc-images.ts 的 surveyAttached），改格式两边一起改
+ */
+export interface Att { id: string; src: 'file' | 'doc'; name: string; size?: number; mime?: string; kind?: Kind }
+export interface Question { id: string; type: QType; t: string; opts?: string[]; req: boolean; att?: Att[] }
 export interface SurveySet { anon: boolean; once: boolean; due: string }
-export interface SurveyContent { desc: string; qs: Question[]; set: SurveySet }
+export interface SurveyContent { desc: string; att?: Att[]; qs: Question[]; set: SurveySet }
 /** 一道题的答案：多选是数组，评分是 '1'…'5'，其余是字符串 */
 export type Answer = string | string[];
 export type Answers = Record<string, Answer>;
@@ -27,22 +34,51 @@ export function newQuestion(type: QType, t = T.newQ, opts?: string[]): Question 
 }
 export function emptyContent(): SurveyContent { return { desc: '', qs: [newQuestion('single')], set: { anon: false, once: true, due: '' } }; }
 
+/** 说明下面、一道题下面最多附加几份 */
+export const ATT_MAX = 20;
+const ATT_KINDS: Kind[] = ['doc', 'sheet', 'slides', 'base', 'survey', 'mind', 'board', 'flow', 'file'];
+/** 只留认得的附件；一份都没有就不写这个键（没附加过的问卷，内容和以前一样） */
+function normAtt(raw: unknown): { att?: Att[] } {
+  const out: Att[] = [];
+  for (const a of Array.isArray(raw) ? raw as Partial<Att>[] : []) {
+    if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !a.id || (a.src !== 'file' && a.src !== 'doc') || out.some((x) => x.id === a.id)) continue;
+    const name = typeof a.name === 'string' ? a.name : '';
+    out.push(a.src === 'doc' ? { id: a.id, src: 'doc', name, kind: a.kind && ATT_KINDS.includes(a.kind) ? a.kind : 'doc' }
+      : { id: a.id, src: 'file', name, ...(typeof a.size === 'number' ? { size: a.size } : {}), ...(typeof a.mime === 'string' ? { mime: a.mime } : {}) });
+  }
+  return out.length ? { att: out } : {};
+}
+/** 把新附加的接在后面：已经有的不重复加，超过上限的不要。返回没加进去的份数 */
+export function addAtts(to: { att?: Att[] }, add: Att[]): number {
+  const list = to.att ?? [], fresh = add.filter((a, i) => !list.some((x) => x.id === a.id) && add.findIndex((x) => x.id === a.id) === i);
+  const take = fresh.slice(0, Math.max(0, ATT_MAX - list.length));
+  if (take.length) to.att = [...list, ...take];
+  return fresh.length - take.length;
+}
+export function delAtt(from: { att?: Att[] }, id: string): void {
+  const list = (from.att ?? []).filter((a) => a.id !== id);
+  if (list.length) from.att = list; else delete from.att;
+}
+/** 整份问卷里附加的在线文档的编号 */
+export const linkedIds = (c: SurveyContent): string[] => [...new Set([c, ...c.qs].flatMap((x) => (x.att ?? []).filter((a) => a.src === 'doc').map((a) => a.id)))];
+
 /** 宿主给的 content 可能是 {}（新建）或缺字段，按空内容兜底 */
 export function normalize(raw: unknown): SurveyContent {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<SurveyContent>;
   if (!Array.isArray(r.qs)) return emptyContent();
   const qs: Question[] = r.qs.filter((q) => q && typeof q === 'object').map((q) => {
     const type = QTYPES.includes(q.type) ? q.type : 'text';
-    return { id: String(q.id || qid()), type, t: typeof q.t === 'string' ? q.t : '', opts: hasOpts(type) ? (Array.isArray(q.opts) && q.opts.length ? q.opts.map(String) : defaultOpts()) : undefined, req: !!q.req };
+    return { id: String(q.id || qid()), type, t: typeof q.t === 'string' ? q.t : '', opts: hasOpts(type) ? (Array.isArray(q.opts) && q.opts.length ? q.opts.map(String) : defaultOpts()) : undefined, req: !!q.req, ...normAtt(q.att) };
   });
   const set = (r.set && typeof r.set === 'object' ? r.set : {}) as Partial<SurveySet>;
-  return { desc: typeof r.desc === 'string' ? r.desc : '', qs: qs.length ? qs : [newQuestion('single')], set: { anon: !!set.anon, once: set.once !== false, due: typeof set.due === 'string' ? set.due : '' } };
+  return { desc: typeof r.desc === 'string' ? r.desc : '', ...normAtt(r.att), qs: qs.length ? qs : [newQuestion('single')], set: { anon: !!set.anon, once: set.once !== false, due: typeof set.due === 'string' ? set.due : '' } };
 }
 
-/** 给搜索和 AI 用的纯文本：说明、题目和选项 */
+/** 给搜索和 AI 用的纯文本：说明、题目和选项，附加的文档写名字 */
 export function plainOf(c: SurveyContent): string {
-  const lines = [c.desc.trim()];
-  c.qs.forEach((q, i) => { lines.push(`${i + 1}. ${q.t}`); if (q.opts?.length) lines.push('   ' + q.opts.join(' / ')); });
+  const att = (x: { att?: Att[] }, pad = '') => (x.att?.length ? [`${pad}${T.att.title}: ${x.att.map((a) => a.name).join(listSep)}`] : []);
+  const lines = [c.desc.trim(), ...att(c)];
+  c.qs.forEach((q, i) => { lines.push(`${i + 1}. ${q.t}`); if (q.opts?.length) lines.push('   ' + q.opts.join(' / ')); lines.push(...att(q, '   ')); });
   return lines.filter(Boolean).join('\n');
 }
 

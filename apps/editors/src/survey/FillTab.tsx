@@ -1,6 +1,7 @@
 /** 填写表单：预览填写页签和 mode=fill 的填写页都用它。blocked 有值时不能提交（已填过、已截止、没发布） */
 import { useState } from 'react';
 import { Icon, Select, toast } from '../shell/ui';
+import { AttList } from './att';
 import { T } from './i18n';
 import type { Answers, SurveyContent } from './model';
 
@@ -30,9 +31,11 @@ export function FillTab({ title, c, collecting, blocked, fillMode, onSubmit }: P
   return <form className="sv-fill" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
     <h2>{title}</h2>
     {c.desc ? <p className="muted sv-desc-p">{c.desc}</p> : null}
+    <AttList list={c.att} />
     {blocked ? <div className="note warn">{blocked}</div> : !collecting ? <div className="note warn">{T.previewNote}</div> : null}
     {c.qs.map((q, i) => <div className="sv-fq" key={q.id} id={'fq-' + q.id}>
       <b>{i + 1}. {q.t}{q.req ? <i className="sv-req" title={T.req}>*</i> : null}</b>
+      <AttList list={q.att} />
       {q.type === 'single' ? (q.opts ?? []).map((o) => <label className="sv-choice" key={o}><input type="radio" className="check" name={q.id} value={o} checked={answers[q.id] === o} disabled={dis} onChange={() => set(q.id, o)} />{o}</label>)
         : q.type === 'multi' ? (q.opts ?? []).map((o) => <label className="sv-choice" key={o}><input type="checkbox" className="check" name={q.id} value={o} checked={Array.isArray(answers[q.id]) && (answers[q.id] as string[]).includes(o)} disabled={dis} onChange={() => toggle(q.id, o)} />{o}</label>)
         : q.type === 'select' ? <Select aria-label={q.t} value={(answers[q.id] as string) ?? ''} disabled={dis} onChange={(v) => set(q.id, v)} options={[['', T.choose], ...(q.opts ?? [])]} />
