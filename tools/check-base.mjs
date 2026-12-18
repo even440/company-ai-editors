@@ -347,6 +347,18 @@ t('视图的行高只认三档、最矮的不存；带换行的文本原样存�
   assert.equal(again.views[0].rowH, 'l'); assert.equal(again.records[0].v.a, '第一行\n第二行');
   assert.equal(M.textOf(c.fields[0], c.records[0].v.a, users), '第一行\n第二行');
 });
+/* ---- 拖出来的行高（2026-12-18） ---- */
+t('拖出来的行高存在视图的 rowPx：限制在范围里、最矮的不存；有它就不看档位', () => {
+  const c = M.normalize({ fields: [{ id: 'a', name: '说明', type: 'text' }], records: [],
+    views: [{ id: 'v1', name: '1', type: 'grid', rowPx: 72.4 }, { id: 'v2', name: '2', type: 'grid', rowPx: 36 }, { id: 'v3', name: '3', type: 'grid', rowPx: 9999, rowH: 'm' }, { id: 'v4', name: '4', type: 'grid', rowPx: 'x', rowH: 'l' }, { id: 'v5', name: '5', type: 'grid', rowPx: 10 }] });
+  assert.deepEqual(c.views.map((v) => v.rowPx), [72, undefined, M.MAX_RH, undefined, undefined]); assert.equal('rowPx' in c.views[1], false);
+  assert.deepEqual(c.views.map((v) => M.rowHOf(v)), [{ h: 72, lines: 2 }, { h: 36, lines: 1 }, { h: M.MAX_RH, lines: M.linesIn(M.MAX_RH) }, { h: 96, lines: 4 }, { h: 36, lines: 1 }]);
+  // 几行字加上下的留白不能比行高还高（虚拟滚动按行高算位置）；档位的高度按同一条算出来的行数和原来一样
+  for (let h = M.MIN_RH; h <= M.MAX_RH; h++) assert.ok(M.linesIn(h) * 20 + 16 <= Math.max(h, 36), String(h));
+  for (const k of M.ROW_HS) assert.equal(M.linesIn(M.ROW_H[k].h), M.ROW_H[k].lines, k);
+  assert.equal(M.clampRH(20), M.MIN_RH); assert.equal(M.clampRH(55.6), 56);
+  assert.equal(M.normalize(JSON.parse(JSON.stringify(c))).views[0].rowPx, 72);
+});
 
 /* ---- 分组、填色、统计、多级排序、满足任一条件、谁能完成（2026-12-15） ---- */
 const two = new Map([['u1', { id: 'u1', name: '李娜', dept: '', tint: 'blue' }], ['u2', { id: 'u2', name: '王磊', dept: '', tint: 'red' }]]);

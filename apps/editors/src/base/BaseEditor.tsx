@@ -184,6 +184,8 @@ export function BaseEditor({ session: s }: { session: Session }) {
   };
   /** 拖表头的竖线调了列宽：存在视图里，换个视图是各自的宽度；null 是回到默认 */
   const setWidth = (fid: string, w: number | null) => { const widths = { ...(view.widths ?? {}) }; if (w == null) delete widths[fid]; else widths[fid] = M.clampW(w); patchView(view.id, { widths: Object.keys(widths).length ? widths : undefined }); };
+  /** 拖出来的行高存进视图；拖到最矮就是「低」那一档（两个都不存）；null 是双击横线，回到菜单里选的那一档 */
+  const setRowH = (h: number | null) => patchView(view.id, h == null ? { rowPx: undefined } : M.clampRH(h) <= M.MIN_RH ? { rowPx: undefined, rowH: undefined } : { rowPx: M.clampRH(h) });
   const setStat = (fid: string, k: M.Stat | null) => { const stats = { ...(view.stats ?? {}) }; if (k) stats[fid] = k; else delete stats[fid]; patchView(view.id, { stats: Object.keys(stats).length ? stats : undefined }); };
   const addAndOpen = (preset?: Record<string, unknown>) => { if (ro) return; openRec(addRec(preset), 'info'); };
 
@@ -346,7 +348,7 @@ export function BaseEditor({ session: s }: { session: Session }) {
     : view.type === 'gallery' ? <GalleryView c={content} view={view} recs={recs} users={users} ro={ro} onOpen={openRec} onAdd={addAndOpen} onSet={setVal} />
     : view.type === 'calendar' ? <CalendarView c={content} view={view} recs={recs} users={users} ro={ro} onOpen={openRec} onAdd={addAndOpen} onSet={setVal} onGroup={(fid) => patchView(view.id, { group: fid })} />
     : view.type === 'form' ? <FormView c={content} view={view} users={users} ro={ro} title={title} onSubmit={(v, imgs) => { addRec(v, imgs); toast('已提交，成为一条新记录'); const g = content.views.find((x) => x.type === 'grid'); if (g) setCurId(g.id); }} />
-    : <GridView key={content.id + view.id} c={content} view={view} recs={recs} fields={fields} users={users} ro={ro} onSet={setVal} onAddImgs={addImgs} onDelImg={delImg} onOpen={openRec} onAdd={addRec} onStat={setStat} onFieldMenu={openFieldMenu} onAddField={addFieldBtn} onWidth={setWidth} onInsertRecs={insertRecs} onInsertFields={insertFields} onDelete={delRec} />;
+    : <GridView key={content.id + view.id} c={content} view={view} recs={recs} fields={fields} users={users} ro={ro} onSet={setVal} onAddImgs={addImgs} onDelImg={delImg} onOpen={openRec} onAdd={addRec} onStat={setStat} onFieldMenu={openFieldMenu} onAddField={addFieldBtn} onWidth={setWidth} onRowH={setRowH} onInsertRecs={insertRecs} onInsertFields={insertFields} onDelete={delRec} />;
 
 
   const rec = side ? content.records.find((r) => r.id === side) : undefined;
@@ -383,7 +385,7 @@ export function BaseEditor({ session: s }: { session: Session }) {
         {tool('sort', 'sort', sorts.length ? `${sorts.length} ${WT.sort}` : WT.sort, sorts.length > 0)}
       </>}
       {/* 行高（照 Lark 的四档）、填色：只有表格视图有；只读的人也能调，只是不保存 */}
-      {view.type === 'grid' ? <>{tool('rowh', 'lineheight', BT.rowH, !!view.rowH, `${BT.rowH}：${BT.rowHs[view.rowH ?? 's']}`)}{tool('fill', 'fillcolor', WT.fill, !!view.fills?.length)}</> : null}
+      {view.type === 'grid' ? <>{tool('rowh', 'lineheight', BT.rowH, !!view.rowH || !!view.rowPx, `${BT.rowH}：${view.rowPx ? BT.rowHCustom(view.rowPx) : BT.rowHs[view.rowH ?? 's']}`)}{tool('fill', 'fillcolor', WT.fill, !!view.fills?.length)}</> : null}
     </Toolbar>
     {filterOn ? <FilterBar key={content.id + view.id} c={content} users={users} filters={view.filters ?? []} any={!!view.any} onChange={(p) => patchView(view.id, p)} /> : null}
     <div className={cx('ed-body', view.type === 'grid' && 'fill')}>{body}{busy ? <div className="bs-busy"><span className="spin" role="status" /><span>{busy}</span></div> : null}</div></>}
@@ -408,7 +410,9 @@ export function BaseEditor({ session: s }: { session: Session }) {
       <MenuItem icon="trash" label="删除视图" crit onClick={() => { if (content.views.length <= 1) toast('至少保留一个视图'); else setModal({ kind: 'delView', view: menu.v }); closeMenu(); }} />
     </Popover> : null}
     {menu?.kind === 'rowh' ? <Popover at={menu.at} onClose={closeMenu}>
-      {M.ROW_HS.map((k) => <MenuItem key={k} icon="lineheight" label={BT.rowHs[k]} on={(view.rowH ?? 's') === k} onClick={() => { patchView(view.id, { rowH: k === 's' ? undefined : k }); closeMenu(); }} />)}
+      {M.ROW_HS.map((k) => <MenuItem key={k} icon="lineheight" label={BT.rowHs[k]} on={!view.rowPx && (view.rowH ?? 's') === k} onClick={() => { patchView(view.id, { rowH: k === 's' ? undefined : k, rowPx: undefined }); closeMenu(); }} />)}
+      {view.rowPx ? <MenuItem icon="lineheight" label={BT.rowHCustom(view.rowPx)} on onClick={closeMenu} /> : null}
+      <div className="dmenu-l">{BT.rowDragTip}</div>
     </Popover> : null}
     {menu?.kind === 'sort' ? <LevelsPanel title={WT.sort} hint={WT.sortHint} at={menu.at} max={M.MAX_SORTS} fields={content.fields.filter((f) => f.type !== 'button')} levels={sorts} onChange={(l) => patchView(view.id, M.sortPatch(l))} onClose={closeMenu} /> : null}
     {menu?.kind === 'group' ? <LevelsPanel title={WT.group} hint={WT.groupHint} at={menu.at} max={M.MAX_GROUPS} fields={content.fields.filter(M.groupable)} levels={view.groups ?? []} onChange={(l) => patchView(view.id, { groups: l.length ? l : undefined })} onClose={closeMenu} /> : null}

@@ -1,9 +1,9 @@
 /** 弹窗：字段（新建 / 编辑）、字段列表、视图（新建 / 重命名） */
-import { useContext, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { useCallback, useContext, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { Confirm, Field as FieldRow, Icon, Modal, Select, Toggle, cx, toast } from '../shell/ui';
-import { BaseCtx, FieldInput, PickMany } from './cells';
+import { BaseCtx, FieldInput, PickMany, Popover } from './cells';
 import { FieldPick, PickOne, TablePick, TypePick, fieldItem } from './pickers';
-import { StageDesign, defaultNodes, nodeRow, type NodeRow } from './stage';
+import { Dots, StageDesign, defaultNodes, nodeRow, type NodeRow } from './stage';
 import { assignable, howsFor, tableOf, type Book } from './book';
 import { FUNC_NAMES, formulaOk } from './formula';
 import { BT } from './i18n';
@@ -40,6 +40,9 @@ function OptsEditor({ rows, onChange }: { rows: OptRow[]; onChange: (rows: OptRo
     setFocus(add[add.length - 1].key);
   };
   const set = (key: number, name: string) => onChange(rows.map((r) => (r.key === key ? { ...r, name } : r)));
+  /** 正在挑颜色的那一行（点选项前面的圆点；用户 2026-12-18：「下拉值创建后没法编辑颜色」） */
+  const [tint, setTint] = useState<{ key: number; at: { x: number; y: number } } | null>(null);
+  const closeTint = useCallback(() => setTint(null), []);
   const remove = (i: number) => { const list = rows.filter((_, j) => j !== i); onChange(list.length ? list : [optRow('', COLORS[0])]); setFocus((list[Math.max(0, i - 1)] ?? null)?.key ?? null); };
   const onKey = (e: KeyboardEvent<HTMLInputElement>, i: number) => {
     if (e.nativeEvent.isComposing) return;
@@ -60,11 +63,12 @@ function OptsEditor({ rows, onChange }: { rows: OptRow[]; onChange: (rows: OptRo
   };
   return <div className="bs-opts">
     {rows.map((r, i) => <div key={r.key} className="row nowrap bs-opt">
-      <span className={cx('bs-optdot', 'c-' + r.color)} aria-hidden="true" />
+      <button type="button" className={cx('bs-optdot', 'c-' + r.color)} aria-label={BT.optColor(r.name || String(i + 1))} title={BT.optColor(r.name || String(i + 1))} aria-haspopup="true" aria-expanded={tint?.key === r.key} onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setTint(tint?.key === r.key ? null : { key: r.key, at: { x: b.left - 6, y: b.bottom + 4 } }); }} />
       <input id={i === 0 ? 'bf-opts' : undefined} ref={(el) => { if (el) refs.current.set(r.key, el); else refs.current.delete(r.key); }} className="input" value={r.name} placeholder={i === 0 ? '例如：待跟进' : '选项名称'} aria-label={`选项 ${i + 1}`} onChange={(e) => set(r.key, e.target.value)} onKeyDown={(e) => onKey(e, i)} onPaste={(e) => onPaste(e, i)} />
       <button type="button" className="btn ghost sm icon-only" onClick={() => remove(i)} aria-label={`删除选项 ${r.name || i + 1}`} title="删除选项"><Icon name="x" /></button>
     </div>)}
     <button type="button" className="btn ghost sm bs-opt-add" onClick={() => insert(rows.length, [''])}><Icon name="plus" />添加选项</button>
+    {tint && rows.some((r) => r.key === tint.key) ? <Popover at={tint.at} onClose={closeTint} className="bs-tintpop"><Dots value={rows.find((r) => r.key === tint.key)!.color} onChange={(color) => { onChange(rows.map((r) => (r.key === tint.key ? { ...r, color } : r))); setTint(null); }} /></Popover> : null}
   </div>;
 }
 

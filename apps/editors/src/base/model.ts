@@ -119,6 +119,8 @@ export interface View {
   widths?: Record<string, number>;
   /** 表格视图的行高（2026-12-15，照 Lark 的四档）；最矮的那档不存 */
   rowH?: Exclude<RowH, 's'>;
+  /** 表格视图里拖出来的行高（像素，MIN_RH～MAX_RH；2026-12-18）：有它就不看 rowH；从菜单里选一档、双击行号下边的横线时去掉 */
+  rowPx?: number;
 }
 /**
  * 表格视图的行高：低、中、高、超高。h 是一行多高（像素），lines 是格子里最多显示几行字（一行字 20 像素，上下各留 8）。
@@ -127,6 +129,13 @@ export interface View {
 export type RowH = 's' | 'm' | 'l' | 'x';
 export const ROW_H: Record<RowH, { h: number; lines: number }> = { s: { h: 36, lines: 1 }, m: { h: 56, lines: 2 }, l: { h: 96, lines: 4 }, x: { h: 136, lines: 6 } };
 export const ROW_HS = Object.keys(ROW_H) as RowH[];
+/** 行高能拖到的范围：最矮就是「低」那一档 */
+export const MIN_RH = ROW_H.s.h, MAX_RH = 400;
+export const clampRH = (h: number) => Math.max(MIN_RH, Math.min(MAX_RH, Math.round(h)));
+/** 这么高的一行里最多显示几行字（一行字 20 像素，上下一共留 16） */
+export const linesIn = (h: number) => Math.max(1, Math.floor((h - 16) / 20));
+/** 这个视图一行多高、格子里最多几行字：拖过的（rowPx）优先，没拖过按选的那一档 */
+export const rowHOf = (v: Pick<View, 'rowH' | 'rowPx'>): { h: number; lines: number } => (v.rowPx && v.rowPx > MIN_RH ? { h: v.rowPx, lines: linesIn(v.rowPx) } : ROW_H[v.rowH ?? 's']);
 /** 列宽能拖到的范围 */
 export const MIN_W = 60, MAX_W = 800;
 export const clampW = (w: number) => Math.max(MIN_W, Math.min(MAX_W, Math.round(w)));
@@ -287,6 +296,7 @@ export function normalize(raw: unknown): Content {
     ...listIn('more', sortsIn(v.more, MAX_SORTS - 1)), ...listIn('groups', sortsIn(v.groups, MAX_GROUPS)), ...listIn('fills', fillsIn(v.fills)), ...statsIn(v.stats),
     ...widthsIn(v.widths),
     ...(v.rowH === 'm' || v.rowH === 'l' || v.rowH === 'x' ? { rowH: v.rowH } : {}),
+    ...(typeof v.rowPx === 'number' && Number.isFinite(v.rowPx) && clampRH(v.rowPx) > MIN_RH ? { rowPx: clampRH(v.rowPx) } : {}),
   }));
   if (!views.length) views.push({ id: 'v1', name: '表格视图', type: 'grid' });
   return { fields, records, views };
