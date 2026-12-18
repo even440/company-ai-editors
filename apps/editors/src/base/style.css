@@ -41,6 +41,12 @@
 .bs-grid th .bs-rz { position: absolute; top: 0; right: 0; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; z-index: 2; }
 .bs-grid th .bs-rz::after { content: ''; position: absolute; top: 4px; bottom: 4px; right: 0; width: 3px; border-radius: 2px; background: transparent; }
 .bs-grid th .bs-rz:hover::after, .bs-grid th .bs-rz.on::after { background: var(--accent-btn); }
+/* 行号下边的横线：按住拖动调行高（所有的行一起变）。平时看不出来，鼠标移上去、拖的时候亮出来 */
+.bs-grid td.bs-n .bs-rzr { position: absolute; left: 0; right: 0; bottom: 0; height: 7px; cursor: row-resize; touch-action: none; z-index: 2; }
+.bs-grid td.bs-n .bs-rzr::after { content: ''; position: absolute; left: 3px; right: 3px; bottom: 0; height: 3px; border-radius: 2px; background: transparent; }
+.bs-grid td.bs-n .bs-rzr:hover::after, .bs-grid td.bs-n .bs-rzr.on::after { background: var(--accent-btn); }
+.bs-grid.rzr, .bs-grid.rzr td { cursor: row-resize; user-select: none; }
+@media (pointer: coarse) { .bs-grid td.bs-n .bs-rzr { height: 12px; } }
 /* 点了右键的那一行 */
 .bs-grid tr.bs-row.ctx td { background: var(--accent-soft); }
 /* 右键菜单里带数量的一项：「向上插入 [3] 行」 */
@@ -84,7 +90,12 @@
 .bs-opts { display: flex; flex-direction: column; gap: 6px; align-self: stretch; }
 .bs-opt { gap: 8px; }
 .bs-opt .input { flex: 1; min-width: 0; }
-.bs-opt .bs-optdot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; flex: none; }
+/* 选项前面的圆点：点开挑颜色。看着还是 10 像素的点，能点的地方大一圈 */
+.bs-opt .bs-optdot { width: 22px; height: 22px; margin: 0 -6px; padding: 0; border: 0; border-radius: 50%; background: none; flex: none; cursor: pointer; display: grid; place-items: center; }
+.bs-opt .bs-optdot::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: currentColor; transition: transform .12s ease; }
+.bs-opt .bs-optdot:hover::before, .bs-opt .bs-optdot[aria-expanded="true"]::before { transform: scale(1.4); }
+.bs-opt .bs-optdot:hover, .bs-opt .bs-optdot[aria-expanded="true"] { background: var(--surface-2); }
+.bs-pop.bs-tintpop { min-width: 0; padding: 8px; }
 .bs-opt-add { align-self: flex-start; color: var(--accent); }
 .bs-rec .field > .select { align-self: stretch; }
 .bs-form .field > .select { align-self: stretch; }
@@ -247,9 +258,7 @@ textarea.bs-cellin.area.up { inset: auto auto 0 0; }
 /* 选中没在改时那个看不见的输入框：占着位置等打字（输入法的候选框跟着它），不挡鼠标 */
 .bs-cellin.ghost { opacity: 0; pointer-events: none; box-shadow: none !important; }
 /* 行高：中、高、超高。格子里的字靠上、换行，最多显示 2 / 4 / 6 行（一行 20 像素，上下各 8） */
-.bs-grid.rh-m { --bs-rh: 56px; --bs-lines: 2; }
-.bs-grid.rh-l { --bs-rh: 96px; --bs-lines: 4; }
-.bs-grid.rh-x { --bs-rh: 136px; --bs-lines: 6; }
+/* --bs-rh、--bs-lines 由 GridView 写在表格上（选的档位，或者拖出来的高度） */
 /* 下面少留 1 像素给格子自己的下边框：不然字占满几行的那一行会比设的行高多出 1 像素，按行高算的滚动位置就对不上了 */
 .bs-grid.tall td.bs-cell { vertical-align: top; padding: 8px 12px 7px; white-space: normal; }
 .bs-grid.tall td.bs-n { vertical-align: top; padding-top: 8px; line-height: 20px; }

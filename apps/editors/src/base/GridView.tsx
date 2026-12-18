@@ -5,14 +5,14 @@
  * 行高四档，高的几档里字换行；行号和第一列冻结在左边。
  * 分组（2026-12-15）：组的标题也占一行、和记录一样高，所以还是按行号算滚动位置；收起哪些组只记在这里，不存进内容。底下一行是统计。
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { constructTable, createColumnHelper, tableFeatures, type Table } from '@tanstack/react-table';
 import { useSession } from '../shell/session';
 import { Confirm, Icon, cx } from '../shell/ui';
 import { AttachPop, ButtonCell, CellView, ImgChips, ImgView, MenuItem, Picker, Popover, ScanModal, Stars, pastedImages, uploadImgs } from './cells';
 import { BT } from './i18n';
 import { WT } from './i18n-wf';
-import { FT, ROW_H, STATS, clampW, hasFlow, fillOf, groupRows, statOf, statsFor, sortsOf, dateInput, dateStore, imgsOf, isAuto, isChoice, isEmpty, isListType, isNumeric, isUserType, locOf, locSet, textOf, val, type Content, type Field, type FileVal, type Rec, type Row, type RowH, type Stat, type UserMap, type View } from './model';
+import { FT, MIN_RH, STATS, clampRH, clampW, linesIn, rowHOf, hasFlow, fillOf, groupRows, statOf, statsFor, sortsOf, dateInput, dateStore, imgsOf, isAuto, isChoice, isEmpty, isListType, isNumeric, isUserType, locOf, locSet, textOf, val, type Content, type Field, type FileVal, type Rec, type Row, type Stat, type UserMap, type View } from './model';
 
 const features = tableFeatures({});
 const helper = createColumnHelper<typeof features, Rec>();
@@ -62,6 +62,8 @@ export interface GridProps {
   onAddField: () => void;
   /** 拖表头的竖线调了列宽；null 是双击竖线、回到默认宽度 */
   onWidth: (fid: string, w: number | null) => void;
+  /** 拖行号下边的横线调了行高（这个视图所有的行一样高）；null 是双击横线、回到菜单里选的那一档 */
+  onRowH: (h: number | null) => void;
   /** 右键菜单：在这条记录的上面 / 下面插入几条空记录 */
   onInsertRecs: (rid: string, below: boolean, n: number) => void;
   /** 右键菜单：在这个字段的左边 / 右边插入几个文本字段 */
@@ -167,7 +169,7 @@ function CellEditor({ f, v, editing, box, pad, onStart, onCommit, onCancel, onTa
       type={isNumeric(f.type) ? 'number' : f.type === 'date' ? (f.time ? 'datetime-local' : 'date') : f.type === 'phone' ? 'tel' : f.type === 'email' ? 'email' : 'text'} />;
 }
 
-export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, onDelImg, onOpen, onAdd, onFieldMenu, onAddField, onWidth, onInsertRecs, onInsertFields, onDelete, onStat }: GridProps) {
+export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, onDelImg, onOpen, onAdd, onFieldMenu, onAddField, onWidth, onRowH, onInsertRecs, onInsertFields, onDelete, onStat }: GridProps) {
   const s = useSession();
   const columns = useMemo(() => helper.columns(fields.map((f) => helper.accessor((r: Rec) => val(f, r), { id: f.id, header: f.name }))), [fields]);
   // 只用 react-table 的列模型（列定义、表头分组、按行取格子），实例随列和数据重建；为什么不用 useTable 见 staticBindings 的注释
@@ -195,8 +197,17 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
   const [scrollTop, setScrollTop] = useState(0), [vh, setVh] = useState(600);
   /** 刚加的记录：画出来以后滚到它那里（分组、排序以后不一定在最下面） */
   const pending = useRef<string | null>(null);
-  /** 行高：这个视图选的那一档（没选过是最矮的） */
-  const rh: RowH = view.rowH ?? 's', RH = ROW_H[rh].h;
+  /**
+   * 行高：正在拖的 → 这个视图拖过的（rowPx）→ 选的那一档（没选过是最矮的）。所有的行一样高，按行号算滚动位置的办法不变。
+   * 拖的是第几行（anchor）记下来：上面的行也跟着变高，要把滚动位置跟着挪，被拖的那一行的上沿才留在原地、下沿跟着鼠标走
+   */
+  const [rz, setRz] = useState<{ h: number; li: number; off: number } | null>(null);
+  const RH = rz?.h ?? rowHOf(view).h, LINES = rz ? linesIn(rz.h) : rowHOf(view).lines;
+  // 放得下两行字才按「高的行」排（字靠上、换行）；只比最矮高一点的还是一行字、上下居中，不然头像、标签会被裁掉一截
+  const tall = LINES > 1;
+  /** 拖行高的时候该在的滚动位置（滚动事件还没到、状态里的还是旧的那一下也按它画，不然会闪一下空白） */
+  const anchorTop = rz ? Math.max(0, rz.li * rz.h - rz.off) : null;
+  useLayoutEffect(() => { const el = wrap.current; if (el && anchorTop != null && Math.abs(el.scrollTop - anchorTop) > 0.5) el.scrollTop = anchorTop; }, [anchorTop]);
   /** 手指点的屏幕上不放那个看不见的输入框：它一拿到焦点就会把键盘弹出来；要改就再点一下 */
   const touch = useMemo(() => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches, []);
 
@@ -232,7 +243,7 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
   };
   const [statAt, setStatAt] = useState<{ f: Field; x: number; y: number } | null>(null);
   const stats = useMemo(() => new Map(fields.flatMap((f) => { const k = view.stats?.[f.id]; return k && statsFor(f).includes(k) ? [[f.id, statOf(f, recs, k, users)] as const] : []; })), [fields, recs, users, view.stats]);
-  const start = Math.max(0, Math.floor(scrollTop / RH) - OVERSCAN), end = Math.min(lines.length, Math.ceil((scrollTop + vh) / RH) + OVERSCAN);
+  const top = anchorTop ?? scrollTop, start = Math.max(0, Math.floor(top / RH) - OVERSCAN), end = Math.min(lines.length, Math.ceil((top + vh) / RH) + OVERSCAN);
   // 行号列按位数加宽，几千行时 4 位数字也放得下
   const nw = Math.max(44, 18 + String(all.length).length * 8);
   /** 列宽：正在拖的 → 这个视图里拖过的 → 这种字段的默认宽度 */
@@ -252,6 +263,22 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
     const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); setDrag(null); if (w !== w0) onWidth(f.id, w); };
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     setDrag({ fid: f.id, w });
+  };
+  /**
+   * 按住行号下边的横线拖：所有的行跟着一起变高变矮，松手存进视图（用户 2026-12-18：「多维表格需要支持拖动行高」）。
+   * li 是这一行在画出来的行里排第几（组的标题也算一行）。只读的人也能拖，只是不保存
+   */
+  const startRowResize = (e: React.PointerEvent<HTMLElement>, li: number) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const el = e.currentTarget, box = wrap.current, y0 = e.clientY, h0 = RH; if (!box) return;
+    const off = li * h0 - box.scrollTop;
+    let h = h0;
+    el.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => { h = clampRH(h0 + ev.clientY - y0); setRz({ h, li, off }); };
+    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); setRz(null); if (h !== h0) onRowH(h); };
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    setRz({ h, li, off });
   };
   /** 在一行上点右键：正在打字的输入框里留给浏览器自己的菜单（粘贴、拼写） */
   const rowMenu = (e: React.MouseEvent, rid: string, fid?: string) => {
@@ -369,7 +396,7 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
   return <div ref={wrap} className="bs-wrap" tabIndex={0} onScroll={onScroll} onKeyDown={onKey}
     // 点在格子以外（表头、空白处）取消选中；弹出的面板画在别处，但点击也会冒到这里，不算
     onMouseDown={(e) => { const t = e.target as Element; if (wrap.current?.contains(t) && !t.closest('td.bs-cell')) setSel(null); }}>
-    <table className={cx('bs-grid', !ro && 'editable', rh !== 's' && 'tall', 'rh-' + rh)} style={{ width: total }}>
+    <table className={cx('bs-grid', !ro && 'editable', tall && 'tall', rz && 'rzr')} style={{ width: total, ...(RH > MIN_RH ? { '--bs-rh': RH + 'px', '--bs-lines': LINES } : {}) } as CSSProperties}>
       <colgroup><col style={{ width: nw }} />{fields.map((f) => <col key={f.id} style={{ width: wOf(f) }} />)}<col /></colgroup>
       <thead>{table.getHeaderGroups().map((g) => <tr key={g.id}><th className="bs-n fz" style={{ left: 0 }}>#</th>
         {g.headers.map((h, hi) => { const f = byId.get(h.column.id)!; const s = sortsOf(view).find((x) => x.fid === f.id)?.dir ?? null; return <th key={h.id} className={hi === 0 ? 'fz' : undefined} style={hi === 0 ? { left: nw } : undefined} title={`${f.name}（${FT[f.type][1]}）`} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onFieldMenu(f, { x: r.left, y: r.bottom + 2 }); }} onContextMenu={(e) => { e.preventDefault(); onFieldMenu(f, { x: e.clientX, y: e.clientY }); }}>
@@ -385,7 +412,8 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
           const row = rowById.get(line.r.id); if (!row) return null;
           const fill = view.fills?.length ? fillOf(c, view, row.original, users) : null;
           return <tr key={row.id} className={cx('bs-row', ctx?.rid === row.id && 'ctx', fill?.row && 'fill f-' + fill.row)}>
-          <td className="bs-n click fz" style={{ left: 0 }} title={BT.openRec} onClick={() => onOpen(row.id)} onContextMenu={(e) => rowMenu(e, row.id)}>{line.n}</td>
+          <td className="bs-n click fz" style={{ left: 0 }} title={BT.openRec} onClick={() => onOpen(row.id)} onContextMenu={(e) => rowMenu(e, row.id)}>{line.n}
+            <i className={cx('bs-rzr', rz?.li === start + i && 'on')} role="separator" aria-orientation="horizontal" title={BT.rowResizeTip} onPointerDown={(e) => startRowResize(e, start + i)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); onRowH(null); }} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} /></td>
           {row.getAllCells().map((cell, ci) => { const f = byId.get(cell.column.id)!, v = cell.getValue();
             const selected = sel?.rid === row.id && sel.fid === f.id, editing = selected && edit?.rid === row.id && edit.fid === f.id;
             // 输入框在不在：正在改的时候一定在；选中没在改时，能打字的格子里放一个看不见的（日期的输入框一打字就乱填，不放；手指点的屏幕也不放）
@@ -401,7 +429,7 @@ export function GridView({ c, view, recs, fields, users, ro, onSet, onAddImgs, o
                 onStart={() => setEdit({ rid: row.id, fid: f.id })} onCommit={(raw, changed) => { if (changed) commitText(row.id, f, raw, v); else setEdit(null); }} onCancel={() => setEdit(null)} onTab={(back) => move(0, back ? -1 : 1)}
                 onImgs={f.type === 'text' ? (files) => void pasteImgs(row.id, f.id, files) : undefined} /> : null}
               {editing && pics ? <span className="bs-cellimgs"><ImgChips files={imgs} busy={busy} /></span> : null}
-              {selected && !editing ? <FullCell box={wrap} sig={`${rh}|${wOf(f)}|${imgs.length}|${busy}|${typeof v === 'string' ? v : JSON.stringify(v ?? '')}`}>{body}</FullCell> : null}
+              {selected && !editing ? <FullCell box={wrap} sig={`${RH}|${wOf(f)}|${imgs.length}|${busy}|${typeof v === 'string' ? v : JSON.stringify(v ?? '')}`}>{body}</FullCell> : null}
               {/* 第一列上的「打开记录」：鼠标移到这一行才出来（照 Lark）；行号也能点开 */}
               {ci === 0 && !editing ? <button type="button" className="bs-open" title={BT.openRec} aria-label={BT.openRec} tabIndex={-1} onClick={(e) => { e.stopPropagation(); onOpen(row.id); }}><Icon name="expand" /></button> : null}
             </td>; })}
